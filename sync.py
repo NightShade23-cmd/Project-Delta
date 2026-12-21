@@ -1,8 +1,8 @@
-"""Offline sync replay logic for Delta V1.
+"""Offline sync replay logic for Delta V1/V2.
 
-Allows an offline client (e.g., phone PWA away from Wi-Fi) to queue local
-mutations and replay them cleanly onto the canonical `delta_data.json` once
-reconnected, preserving the exact V1 schema without extra entity fields.
+Allows an offline client (e.g., phone PWA or Capacitor APK away from Wi-Fi) to
+queue local mutations and replay them cleanly onto the user's JSON data file
+once reconnected.
 """
 
 from __future__ import annotations
@@ -16,6 +16,9 @@ from goals import (
     update_goal_status,
 )
 from logs import get_log_by_date, validate_attendance_value
+from resources import add_goal_source, delete_goal_source, update_goal_notes
+from schedules import add_schedule, delete_schedule, update_schedule
+from time_tracking import add_time_log, delete_time_log
 from validation import today_iso, validate_iso_date
 
 
@@ -32,13 +35,7 @@ def _apply_offline_log_upsert(
     id_map: dict[str, str],
     default_date: str,
 ) -> None:
-    """Merge an offline daily check-in safely onto `data['daily_logs']`.
-
-    Unlike online `POST /api/today`, offline replay accepts attendance keys for
-    goals that existed when the user was offline (mapping temp IDs -> real IDs)
-    and merges onto any existing record for that date without failing if another
-    device added or paused a goal in the meantime.
-    """
+    """Merge an offline daily check-in safely onto `data['daily_logs']`."""
     raw_date = payload.get("date")
     resolved_date = (
         default_date
@@ -89,15 +86,7 @@ def apply_operations(
     *,
     today: str | None = None,
 ) -> dict[str, Any]:
-    """Replay an ordered list of offline client operations onto `data`.
-
-    Supported operation types:
-      - `add_goal` (optional `temp_id` remapped to the assigned sequential ID)
-      - `update_status` (`goal_id`, `status`)
-      - `update_deadline` (`goal_id`, `deadline`)
-      - `reset_start` (`goal_id`, optional `date`)
-      - `upsert_log` (`date`, `attendance`, `goods`, `bads`, `notes`)
-    """
+    """Replay an ordered list of offline client operations onto `data`."""
     if not isinstance(operations, list):
         raise ValueError("operations must be a list.")
 
@@ -141,6 +130,73 @@ def apply_operations(
 
         elif op_type == "upsert_log":
             _apply_offline_log_upsert(data, payload, id_map, fallback_today)
+
+        elif op_type == "update_goal_notes":
+            goal_id = _resolve_id(payload.get("goal_id"), id_map)
+            update_goal_notes(
+                data,
+                goal_id,
+                payload.get("notes", ""),
+                section_id=payload.get("section_id"),
+            )
+
+        elif op_type == "add_source":
+            goal_id = _resolve_id(payload.get("goal_id"), id_map)
+            add_goal_source(
+                data,
+                goal_id,
+                title=payload.get("title", ""),
+                url=payload.get("url", ""),
+                source_type=payload.get("source_type", "other"),
+                notes=payload.get("notes", ""),
+                section_id=payload.get("section_id"),
+                today=payload.get("created_at") or fallback_today,
+            )
+
+        elif op_type == "delete_source":
+            goal_id = _resolve_id(payload.get("goal_id"), id_map)
+            delete_goal_source(
+                data,
+                goal_id,
+                payload.get("source_id", ""),
+                section_id=payload.get("section_id"),
+            )
+
+        elif op_type == "add_schedule":
+            raw_gid = payload.get("goal_id")
+            resolved_gid = _resolve_id(raw_gid, id_map) if raw_gid else None
+            add_schedule(
+                data,
+                title=payload.get("title", ""),
+                time=payload.get("time", ""),
+                days=payload.get("days", []),
+                goal_id=resolved_gid,
+                reminder_enabled=payload.get("reminder_enabled", True),
+                notes=payload.get("notes", ""),
+            )
+
+        elif op_type == "update_schedule":
+            updates = dict(payload.get("updates") or {})
+            if "goal_id" in updates and updates["goal_id"]:
+                updates["goal_id"] = _resolve_id(updates["goal_id"], id_map)
+            update_schedule(data, payload.get("schedule_id", ""), updates)
+
+        elif op_type == "delete_schedule":
+            delete_schedule(data, payload.get("schedule_id", ""))
+
+        elif op_type == "add_time_log":
+            goal_id = _resolve_id(payload.get("goal_id"), id_map)
+            add_time_log(
+                data,
+                goal_id=goal_id,
+                duration_minutes=payload.get("duration_minutes", 0),
+                log_date=payload.get("date"),
+                note=payload.get("note", ""),
+                today=fallback_today,
+            )
+
+        elif op_type == "delete_time_log":
+            delete_time_log(data, payload.get("time_log_id", ""))
 
         else:
             raise ValueError(f"Unsupported sync operation type: {op_type}")

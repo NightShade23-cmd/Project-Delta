@@ -5,6 +5,9 @@ build/
 dist/
 *.spec
 delta_data.json
+delta_data_*.json
+delta_files_*/
+delta_users.json
 mobile/node_modules/
 mobile/www/
 mobile/android/

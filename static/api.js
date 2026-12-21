@@ -1,24 +1,50 @@
 /**
- * API facade for Delta V1 views.
- *
- * Delegates to `offline_store.js` so every view works identically online
- * (live PC `delta_data.json`) and offline (cached snapshot + sync queue).
+ * API facade for Delta views.
  */
 
 export {
+  createGoalSection,
+  createGoalSource,
+  createSchedule,
+  createTimeLog,
+  downloadSchedulesIcs,
   exportSnapshotJson,
+  fetchAttachmentBlob,
+  fetchAuthStatus,
+  formatDuration,
+  getAuthToken,
   getServerBaseUrl,
+  getStoredUser,
   getSyncStatus,
   isStandaloneMobileApp,
+  loadGoalResources as fetchGoalResources,
   loadGoals as fetchGoals,
   loadHistory as fetchHistory,
+  loadMonthlyReport as fetchMonthlyReport,
+  loadNotesTree as fetchNotesTree,
+  loadSchedules as fetchSchedules,
+  loadTimeLogs as fetchTimeLogs,
   loadToday as fetchToday,
+  loadWeeklyReport as fetchWeeklyReport,
+  localTodayIso,
+  loginAccount,
+  logoutAccount,
   patchGoalDeadline as updateGoalDeadline,
   patchGoalStatus as updateGoalStatus,
+  patchSchedule as updateSchedule,
   postGoalResetStart as resetGoalStart,
+  registerAccount,
+  removeGoalAttachment as deleteGoalAttachment,
+  removeGoalSection as deleteGoalSection,
+  removeGoalSource as deleteGoalSource,
+  removeSchedule as deleteSchedule,
+  removeTimeLog as deleteTimeLog,
+  renameGoalSection,
+  saveGoalNotes,
   setServerBaseUrl,
   submitNewGoal as createGoal,
   submitTodayLog as saveTodayLog,
   subscribeSyncStatus,
   syncNow,
+  uploadGoalAttachment,
 } from "./offline_store.js";

@@ -1,14 +1,10 @@
 /**
- * Offline-first local snapshot cache and ordered sync queue for Delta V1.
- *
- * Uses the exact `delta_data.json` schema (`{ goals, daily_logs }`) locally
- * in localStorage when the PC server is unreachable, then replays queued
- * operations cleanly via `POST /api/sync` on reconnect.
+ * Offline-first local snapshot cache, per-user session state, and sync queue
+ * for Delta V2.
  */
 
-const SNAPSHOT_KEY = "delta_v1_snapshot";
-const OUTBOX_KEY = "delta_v1_outbox";
-const LAST_SYNC_KEY = "delta_v1_last_sync";
+const TOKEN_KEY = "delta_v2_auth_token";
+const USER_KEY = "delta_v2_auth_user";
 const SERVER_URL_KEY = "delta_v1_server_url";
 
 const VALID_STATUSES = new Set(["active", "completed", "paused"]);
@@ -48,42 +44,97 @@ function writeJson(key, value) {
   localStorage.setItem(key, JSON.stringify(value));
 }
 
-function loadSnapshot() {
-  const raw = readJson(SNAPSHOT_KEY, null);
-  if (raw && Array.isArray(raw.goals) && Array.isArray(raw.daily_logs)) {
-    return raw;
+export function getAuthToken() {
+  return localStorage.getItem(TOKEN_KEY) || "";
+}
+
+export function getStoredUser() {
+  return readJson(USER_KEY, null);
+}
+
+function saveSession(user, token) {
+  if (user) {
+    writeJson(USER_KEY, user);
+  } else {
+    localStorage.removeItem(USER_KEY);
   }
-  return { goals: [], daily_logs: [] };
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+function userScope() {
+  const user = getStoredUser();
+  return user && user.id ? user.id : "anon";
+}
+
+function snapshotKey() {
+  return `delta_v2_snapshot_${userScope()}`;
+}
+
+function outboxKey() {
+  return `delta_v2_outbox_${userScope()}`;
+}
+
+function lastSyncKey() {
+  return `delta_v2_last_sync_${userScope()}`;
+}
+
+function emptySnapshot() {
+  return {
+    goals: [],
+    daily_logs: [],
+    goal_notes: {},
+    schedules: [],
+    time_logs: [],
+  };
+}
+
+function loadSnapshot() {
+  const raw = readJson(snapshotKey(), null);
+  if (raw && Array.isArray(raw.goals) && Array.isArray(raw.daily_logs)) {
+    return {
+      ...emptySnapshot(),
+      ...raw,
+      goal_notes: raw.goal_notes && typeof raw.goal_notes === "object" ? raw.goal_notes : {},
+      schedules: Array.isArray(raw.schedules) ? raw.schedules : [],
+      time_logs: Array.isArray(raw.time_logs) ? raw.time_logs : [],
+    };
+  }
+  return emptySnapshot();
 }
 
 function saveSnapshot(data) {
-  writeJson(SNAPSHOT_KEY, {
+  writeJson(snapshotKey(), {
     goals: Array.isArray(data.goals) ? data.goals : [],
     daily_logs: Array.isArray(data.daily_logs) ? data.daily_logs : [],
+    goal_notes: data.goal_notes && typeof data.goal_notes === "object" ? data.goal_notes : {},
+    schedules: Array.isArray(data.schedules) ? data.schedules : [],
+    time_logs: Array.isArray(data.time_logs) ? data.time_logs : [],
   });
 }
 
 function loadOutbox() {
-  const raw = readJson(OUTBOX_KEY, []);
+  const raw = readJson(outboxKey(), []);
   return Array.isArray(raw) ? raw : [];
 }
 
 function saveOutbox(ops) {
-  writeJson(OUTBOX_KEY, ops);
+  writeJson(outboxKey(), ops);
 }
 
 function emitStatus() {
   const state = getSyncStatus();
-  for (const fn of listeners) {
-    fn(state);
-  }
+  for (const fn of listeners) fn(state);
 }
 
 export function getSyncStatus() {
   return {
     online: isOnline,
     pendingCount: loadOutbox().length,
-    lastSync: localStorage.getItem(LAST_SYNC_KEY) || null,
+    lastSync: localStorage.getItem(lastSyncKey()) || null,
   };
 }
 
@@ -95,7 +146,7 @@ export function subscribeSyncStatus(listener) {
 
 function markOnline() {
   isOnline = true;
-  localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
+  localStorage.setItem(lastSyncKey(), new Date().toISOString());
   emitStatus();
 }
 
@@ -143,17 +194,22 @@ async function rawFetchJson(url, options = {}) {
   if (isStandaloneMobileApp() && !getServerBaseUrl()) {
     throw new TypeError("No PC server URL configured (standalone offline mode).");
   }
+  const token = getAuthToken();
+  const headers = {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 5000);
   let response;
   try {
     response = await fetch(apiUrl(url), {
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.headers || {}),
-      },
+      credentials: "include",
       signal: controller.signal,
       ...options,
+      headers,
     });
   } finally {
     clearTimeout(timeoutId);
@@ -182,55 +238,81 @@ function validateDateOrNull(value, fieldName) {
   return cleaned;
 }
 
-function generateTempGoalId() {
+function generateTempId(prefix) {
   const rand = Math.random().toString(36).slice(2, 6);
-  return `g_tmp_${Date.now().toString(36)}_${rand}`;
+  return `${prefix}_tmp_${Date.now().toString(36)}_${rand}`;
 }
 
-function summarizeAttendance(attendance) {
-  const values = Object.values(attendance || {});
-  const total = values.length;
-  const present = values.filter((s) => s === "present").length;
-  return { present, total, label: `${present}/${total} Present` };
+export function formatDuration(minutes) {
+  const total = Math.max(0, Math.round(Number(minutes) || 0));
+  const hours = Math.floor(total / 60);
+  const rem = total % 60;
+  if (hours === 0) return `${rem}m`;
+  if (rem === 0) return `${hours}h`;
+  return `${hours}h ${rem}m`;
 }
 
-function buildHistoryResponse(data, { date = "", goalId = "" } = {}) {
-  const goalsById = new Map(data.goals.map((g) => [g.id, g]));
-  const sorted = [...data.daily_logs].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+// --- Auth ---
 
-  const logs = [];
-  for (const entry of sorted) {
-    if (date && entry.date !== date) continue;
-    const attendance = entry.attendance || {};
-    if (goalId && !(goalId in attendance)) continue;
-
-    const attendanceEntries = Object.entries(attendance).map(([gid, status]) => {
-      const goal = goalsById.get(gid);
-      const title = goal ? goal.title : gid;
-      const statusLabel = status === "present" ? "Present" : "Missed";
+export async function fetchAuthStatus() {
+  try {
+    const status = await rawFetchJson("/api/auth/status");
+    markOnline();
+    if (status.authenticated && status.user) {
+      writeJson(USER_KEY, status.user);
+    }
+    return { ...status, offline: false };
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      markOffline();
+      const stored = getStoredUser();
       return {
-        goal_id: gid,
-        title,
-        status,
-        status_label: statusLabel,
-        display: `${title}: ${statusLabel}`,
-        goal_found: Boolean(goal),
+        has_users: Boolean(stored),
+        has_legacy_data: false,
+        authenticated: Boolean(stored),
+        user: stored,
+        offline: true,
       };
-    });
-
-    logs.push({
-      date: entry.date || "",
-      attendance: { ...attendance },
-      attendance_summary: summarizeAttendance(attendance),
-      attendance_entries: attendanceEntries,
-      goods: entry.goods || "",
-      bads: entry.bads || "",
-      notes: entry.notes || "",
-    });
+    }
+    throw err;
   }
-
-  return { logs, goals: [...data.goals] };
 }
+
+export async function registerAccount({ username, password, displayName }) {
+  const result = await rawFetchJson("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({
+      username,
+      password,
+      display_name: displayName,
+    }),
+  });
+  saveSession(result.user, result.token);
+  await refreshCacheQuietly();
+  return result;
+}
+
+export async function loginAccount({ username, password }) {
+  const result = await rawFetchJson("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+  saveSession(result.user, result.token);
+  await refreshCacheQuietly();
+  return result;
+}
+
+export async function logoutAccount() {
+  try {
+    await rawFetchJson("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
+  } catch {
+    // Clear local session regardless of connectivity.
+  }
+  saveSession(null, null);
+  emitStatus();
+}
+
+// --- Sync & Cache ---
 
 function queueOperation(op) {
   const outbox = loadOutbox();
@@ -250,6 +332,9 @@ function queueOperation(op) {
 
 export async function syncNow() {
   if (syncInFlight) return syncInFlight;
+  if (!getStoredUser() && !getAuthToken()) {
+    return { synced: false, appliedCount: 0, offline: false };
+  }
 
   syncInFlight = (async () => {
     const outbox = loadOutbox();
@@ -259,7 +344,7 @@ export async function syncNow() {
           method: "POST",
           body: JSON.stringify({ operations: outbox }),
         });
-        saveSnapshot({ goals: result.goals, daily_logs: result.daily_logs });
+        saveSnapshot(result);
         saveOutbox([]);
         markOnline();
         return {
@@ -270,7 +355,7 @@ export async function syncNow() {
       }
 
       const fresh = await rawFetchJson("/api/data");
-      saveSnapshot({ goals: fresh.goals, daily_logs: fresh.daily_logs });
+      saveSnapshot(fresh);
       markOnline();
       return { synced: true, appliedCount: 0, idMap: {} };
     } catch (err) {
@@ -294,17 +379,17 @@ async function refreshCacheQuietly() {
   }
   try {
     const fresh = await rawFetchJson("/api/data");
-    saveSnapshot({ goals: fresh.goals, daily_logs: fresh.daily_logs });
+    saveSnapshot(fresh);
     markOnline();
   } catch (err) {
     if (isNetworkFailure(err)) markOffline();
   }
 }
 
+// --- V1 Core: Today, Goals, History ---
+
 export async function loadToday() {
-  if (loadOutbox().length > 0) {
-    await syncNow();
-  }
+  if (loadOutbox().length > 0) await syncNow();
   if (loadOutbox().length === 0) {
     try {
       const payload = await rawFetchJson("/api/today");
@@ -316,12 +401,13 @@ export async function loadToday() {
       markOffline();
     }
   }
-
   const data = loadSnapshot();
   const today = localTodayIso();
-  const activeGoals = data.goals.filter((g) => g.status === "active");
-  const log = data.daily_logs.find((entry) => entry.date === today) || null;
-  return { date: today, active_goals: activeGoals, log };
+  return {
+    date: today,
+    active_goals: data.goals.filter((g) => g.status === "active"),
+    log: data.daily_logs.find((entry) => entry.date === today) || null,
+  };
 }
 
 export async function submitTodayLog(body) {
@@ -355,7 +441,6 @@ export async function submitTodayLog(body) {
   const cleanGoods = String(body.goods || "").trim();
   const cleanBads = String(body.bads || "").trim();
   const cleanNotes = String(body.notes || "").trim();
-
   const existing = data.daily_logs.find((entry) => entry.date === today);
   let created = false;
   let logEntry;
@@ -406,30 +491,24 @@ export async function submitTodayLog(body) {
 }
 
 export async function loadGoals(status = "all") {
-  if (loadOutbox().length > 0) {
-    await syncNow();
-  }
+  if (loadOutbox().length > 0) await syncNow();
   if (loadOutbox().length === 0) {
     try {
       const query = status && status !== "all" ? `?status=${encodeURIComponent(status)}` : "";
       const payload = await rawFetchJson(`/api/goals${query}`);
       markOnline();
-      if (status === "all") {
-        refreshCacheQuietly();
-      }
+      if (status === "all") refreshCacheQuietly();
       return payload;
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
       markOffline();
     }
   }
-
   const data = loadSnapshot();
-  const goals =
-    !status || status === "all"
-      ? [...data.goals]
-      : data.goals.filter((g) => g.status === status);
-  return { today: localTodayIso(), goals };
+  return {
+    today: localTodayIso(),
+    goals: !status || status === "all" ? [...data.goals] : data.goals.filter((g) => g.status === status),
+  };
 }
 
 export async function submitNewGoal(body) {
@@ -449,7 +528,6 @@ export async function submitNewGoal(body) {
 
   const title = String(body.title || "").trim();
   if (!title) throw new Error("title is required.");
-
   const today = localTodayIso();
   const startDate = validateDateOrNull(body.start_date, "start_date") || today;
   const deadline = validateDateOrNull(body.deadline, "deadline");
@@ -458,25 +536,16 @@ export async function submitNewGoal(body) {
     throw new Error("status must be one of: active, completed, paused.");
   }
 
-  const tempId = generateTempGoalId();
-  const goal = {
-    id: tempId,
-    title,
-    start_date: startDate,
-    deadline,
-    status,
-  };
-
+  const tempId = generateTempId("g");
+  const goal = { id: tempId, title, start_date: startDate, deadline, status };
   const data = loadSnapshot();
   data.goals.push(goal);
   saveSnapshot(data);
-
   queueOperation({
     type: "add_goal",
     temp_id: tempId,
     payload: { title, start_date: startDate, deadline, status },
   });
-
   return { goal, offline: true };
 }
 
@@ -494,23 +563,16 @@ export async function patchGoalStatus(goalId, status) {
       markOffline();
     }
   }
-
   const normalized = String(status || "").trim().toLowerCase();
   if (!VALID_STATUSES.has(normalized)) {
     throw new Error("status must be one of: active, completed, paused.");
   }
-
   const data = loadSnapshot();
   const goal = data.goals.find((g) => g.id === goalId);
   if (!goal) throw new Error(`Goal not found: ${goalId}`);
   goal.status = normalized;
   saveSnapshot(data);
-
-  queueOperation({
-    type: "update_status",
-    payload: { goal_id: goalId, status: normalized },
-  });
-
+  queueOperation({ type: "update_status", payload: { goal_id: goalId, status: normalized } });
   return { goal, offline: true };
 }
 
@@ -528,19 +590,13 @@ export async function patchGoalDeadline(goalId, deadline) {
       markOffline();
     }
   }
-
   const normalized = validateDateOrNull(deadline, "deadline");
   const data = loadSnapshot();
   const goal = data.goals.find((g) => g.id === goalId);
   if (!goal) throw new Error(`Goal not found: ${goalId}`);
   goal.deadline = normalized;
   saveSnapshot(data);
-
-  queueOperation({
-    type: "update_deadline",
-    payload: { goal_id: goalId, deadline: normalized },
-  });
-
+  queueOperation({ type: "update_deadline", payload: { goal_id: goalId, deadline: normalized } });
   return { goal, offline: true };
 }
 
@@ -558,26 +614,53 @@ export async function postGoalResetStart(goalId) {
       markOffline();
     }
   }
-
   const today = localTodayIso();
   const data = loadSnapshot();
   const goal = data.goals.find((g) => g.id === goalId);
   if (!goal) throw new Error(`Goal not found: ${goalId}`);
   goal.start_date = today;
   saveSnapshot(data);
-
-  queueOperation({
-    type: "reset_start",
-    payload: { goal_id: goalId, date: today },
-  });
-
+  queueOperation({ type: "reset_start", payload: { goal_id: goalId, date: today } });
   return { goal, offline: true };
 }
 
-export async function loadHistory({ date = "", goalId = "" } = {}) {
-  if (loadOutbox().length > 0) {
-    await syncNow();
+function buildHistoryResponse(data, { date = "", goalId = "" } = {}) {
+  const goalsById = new Map(data.goals.map((g) => [g.id, g]));
+  const sorted = [...data.daily_logs].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const logs = [];
+  for (const entry of sorted) {
+    if (date && entry.date !== date) continue;
+    const attendance = entry.attendance || {};
+    if (goalId && !(goalId in attendance)) continue;
+    const values = Object.values(attendance);
+    const present = values.filter((s) => s === "present").length;
+    logs.push({
+      date: entry.date || "",
+      attendance: { ...attendance },
+      attendance_summary: { present, total: values.length, label: `${present}/${values.length} Present` },
+      attendance_entries: Object.entries(attendance).map(([gid, status]) => {
+        const goal = goalsById.get(gid);
+        const title = goal ? goal.title : gid;
+        const statusLabel = status === "present" ? "Present" : "Missed";
+        return {
+          goal_id: gid,
+          title,
+          status,
+          status_label: statusLabel,
+          display: `${title}: ${statusLabel}`,
+          goal_found: Boolean(goal),
+        };
+      }),
+      goods: entry.goods || "",
+      bads: entry.bads || "",
+      notes: entry.notes || "",
+    });
   }
+  return { logs, goals: [...data.goals] };
+}
+
+export async function loadHistory({ date = "", goalId = "" } = {}) {
+  if (loadOutbox().length > 0) await syncNow();
   if (loadOutbox().length === 0) {
     try {
       const params = new URLSearchParams();
@@ -592,8 +675,532 @@ export async function loadHistory({ date = "", goalId = "" } = {}) {
       markOffline();
     }
   }
-
   return buildHistoryResponse(loadSnapshot(), { date, goalId });
+}
+
+// --- V2/V3: Notes Tree, Sub-sections, Sources & Attachments ---
+
+export async function loadNotesTree() {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson("/api/notes/tree");
+      markOnline();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const mapSections = (items) =>
+    (Array.isArray(items) ? items : []).map((s) => ({
+      id: s.id,
+      title: s.title,
+      children: mapSections(s.children),
+    }));
+  return {
+    tree: data.goals.map((g) => {
+      const bucket = data.goal_notes[g.id] || {};
+      return {
+        goal_id: g.id,
+        title: g.title,
+        status: g.status || "active",
+        sections: mapSections(bucket.sections),
+      };
+    }),
+  };
+}
+
+function sectionQuery(sectionId) {
+  return sectionId ? `?section_id=${encodeURIComponent(sectionId)}` : "";
+}
+
+export async function loadGoalResources(goalId, sectionId = null) {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson(
+        `/api/goals/${encodeURIComponent(goalId)}/resources${sectionQuery(sectionId)}`
+      );
+      markOnline();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const goal = data.goals.find((g) => g.id === goalId);
+  if (!goal) throw new Error(`Goal not found: ${goalId}`);
+  const bucket = data.goal_notes[goalId] || { notes: "", sources: [], attachments: [], sections: [] };
+  const findSec = (list, targetId) => {
+    for (const s of list || []) {
+      if (s.id === targetId) return s;
+      const found = findSec(s.children, targetId);
+      if (found) return found;
+    }
+    return null;
+  };
+  const node = sectionId ? findSec(bucket.sections, sectionId) : bucket;
+  if (!node) throw new Error(`Sub-section not found: ${sectionId}`);
+  return {
+    goal,
+    section_id: sectionId || null,
+    section_title: sectionId ? node.title : null,
+    notes: node.notes || "",
+    sources: [...(node.sources || [])],
+    attachments: [...(node.attachments || [])],
+    sections: [...(bucket.sections || [])],
+  };
+}
+
+export async function saveGoalNotes(goalId, notes, sectionId = null) {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson(
+        `/api/goals/${encodeURIComponent(goalId)}/notes${sectionQuery(sectionId)}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ notes, section_id: sectionId }),
+        }
+      );
+      await refreshCacheQuietly();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  if (!data.goal_notes[goalId]) {
+    data.goal_notes[goalId] = { notes: "", sources: [], attachments: [], sections: [] };
+  }
+  const findSec = (list, targetId) => {
+    for (const s of list || []) {
+      if (s.id === targetId) return s;
+      const found = findSec(s.children, targetId);
+      if (found) return found;
+    }
+    return null;
+  };
+  const target = sectionId ? findSec(data.goal_notes[goalId].sections, sectionId) : data.goal_notes[goalId];
+  if (target) target.notes = notes;
+  saveSnapshot(data);
+  queueOperation({ type: "update_goal_notes", payload: { goal_id: goalId, section_id: sectionId, notes } });
+  return { notes, offline: true };
+}
+
+export async function createGoalSection(goalId, { title, parentSectionId = null }) {
+  const payload = await rawFetchJson(`/api/goals/${encodeURIComponent(goalId)}/sections`, {
+    method: "POST",
+    body: JSON.stringify({ title, parent_section_id: parentSectionId }),
+  });
+  await refreshCacheQuietly();
+  return payload;
+}
+
+export async function renameGoalSection(goalId, sectionId, title) {
+  const payload = await rawFetchJson(
+    `/api/goals/${encodeURIComponent(goalId)}/sections/${encodeURIComponent(sectionId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    }
+  );
+  await refreshCacheQuietly();
+  return payload;
+}
+
+export async function removeGoalSection(goalId, sectionId) {
+  await rawFetchJson(
+    `/api/goals/${encodeURIComponent(goalId)}/sections/${encodeURIComponent(sectionId)}`,
+    { method: "DELETE" }
+  );
+  await refreshCacheQuietly();
+  return { ok: true };
+}
+
+export async function createGoalSource(goalId, body, sectionId = null) {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson(
+        `/api/goals/${encodeURIComponent(goalId)}/sources${sectionQuery(sectionId)}`,
+        {
+          method: "POST",
+          body: JSON.stringify({ ...body, section_id: sectionId }),
+        }
+      );
+      await refreshCacheQuietly();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  if (!data.goal_notes[goalId]) {
+    data.goal_notes[goalId] = { notes: "", sources: [], attachments: [], sections: [] };
+  }
+  const source = {
+    id: generateTempId("s"),
+    title: String(body.title || "").trim(),
+    url: String(body.url || "").trim(),
+    source_type: body.source_type || "other",
+    notes: String(body.notes || "").trim(),
+    created_at: localTodayIso(),
+  };
+  const findSec = (list, targetId) => {
+    for (const s of list || []) {
+      if (s.id === targetId) return s;
+      const found = findSec(s.children, targetId);
+      if (found) return found;
+    }
+    return null;
+  };
+  const target = sectionId ? findSec(data.goal_notes[goalId].sections, sectionId) : data.goal_notes[goalId];
+  if (target) {
+    if (!Array.isArray(target.sources)) target.sources = [];
+    target.sources.push(source);
+  }
+  saveSnapshot(data);
+  queueOperation({ type: "add_source", payload: { goal_id: goalId, section_id: sectionId, ...source } });
+  return { source, offline: true };
+}
+
+export async function removeGoalSource(goalId, sourceId, sectionId = null) {
+  if (loadOutbox().length === 0) {
+    try {
+      await rawFetchJson(
+        `/api/goals/${encodeURIComponent(goalId)}/sources/${encodeURIComponent(sourceId)}${sectionQuery(sectionId)}`,
+        { method: "DELETE" }
+      );
+      await refreshCacheQuietly();
+      return { ok: true };
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const findSec = (list, targetId) => {
+    for (const s of list || []) {
+      if (s.id === targetId) return s;
+      const found = findSec(s.children, targetId);
+      if (found) return found;
+    }
+    return null;
+  };
+  const bucket = data.goal_notes[goalId];
+  const target = bucket ? (sectionId ? findSec(bucket.sections, sectionId) : bucket) : null;
+  if (target && Array.isArray(target.sources)) {
+    target.sources = target.sources.filter((s) => s.id !== sourceId);
+    saveSnapshot(data);
+  }
+  queueOperation({ type: "delete_source", payload: { goal_id: goalId, section_id: sectionId, source_id: sourceId } });
+  return { ok: true, offline: true };
+}
+
+export async function uploadGoalAttachment(goalId, file, sectionId = null) {
+  const token = getAuthToken();
+  const response = await fetch(
+    apiUrl(`/api/goals/${encodeURIComponent(goalId)}/attachments${sectionQuery(sectionId)}`),
+    {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": file.type || "application/octet-stream",
+        "X-Filename": encodeURIComponent(file.name || "file"),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: file,
+    }
+  );
+  let payload = {};
+  try {
+    payload = await response.json();
+  } catch {
+    payload = {};
+  }
+  if (!response.ok) {
+    throw new HttpApiError(payload.error || `Upload failed (${response.status})`, response.status);
+  }
+  await refreshCacheQuietly();
+  return payload;
+}
+
+export async function removeGoalAttachment(goalId, attachmentId, sectionId = null) {
+  await rawFetchJson(
+    `/api/goals/${encodeURIComponent(goalId)}/attachments/${encodeURIComponent(attachmentId)}${sectionQuery(sectionId)}`,
+    { method: "DELETE" }
+  );
+  await refreshCacheQuietly();
+  return { ok: true };
+}
+
+export async function fetchAttachmentBlob(attachmentId, { download = false } = {}) {
+  const token = getAuthToken();
+  const query = download ? "?download=1" : "";
+  const response = await fetch(apiUrl(`/api/files/${encodeURIComponent(attachmentId)}${query}`), {
+    credentials: "include",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    throw new HttpApiError(`Could not open file (${response.status})`, response.status);
+  }
+  return response.blob();
+}
+
+// --- V2: Daily Reminders & Schedules ---
+
+export async function loadSchedules() {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson("/api/schedules");
+      markOnline();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const goalsById = new Map(data.goals.map((g) => [g.id, g.title]));
+  const schedules = [...data.schedules]
+    .sort((a, b) => (a.time || "").localeCompare(b.time || ""))
+    .map((s) => ({ ...s, goal_title: s.goal_id ? goalsById.get(s.goal_id) || null : null }));
+  return { schedules, goals: [...data.goals] };
+}
+
+export async function createSchedule(body) {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson("/api/schedules", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      await refreshCacheQuietly();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const schedule = {
+    id: generateTempId("sch"),
+    title: String(body.title || "").trim(),
+    goal_id: body.goal_id || null,
+    time: body.time,
+    days: body.days || [],
+    reminder_enabled: body.reminder_enabled !== false,
+    notes: String(body.notes || "").trim(),
+  };
+  data.schedules.push(schedule);
+  saveSnapshot(data);
+  queueOperation({ type: "add_schedule", payload: { ...body } });
+  return { schedule, offline: true };
+}
+
+export async function patchSchedule(scheduleId, updates) {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson(`/api/schedules/${encodeURIComponent(scheduleId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(updates),
+      });
+      await refreshCacheQuietly();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const item = data.schedules.find((s) => s.id === scheduleId);
+  if (item) Object.assign(item, updates);
+  saveSnapshot(data);
+  queueOperation({ type: "update_schedule", payload: { schedule_id: scheduleId, updates } });
+  return { schedule: item, offline: true };
+}
+
+export async function removeSchedule(scheduleId) {
+  if (loadOutbox().length === 0) {
+    try {
+      await rawFetchJson(`/api/schedules/${encodeURIComponent(scheduleId)}`, {
+        method: "DELETE",
+      });
+      await refreshCacheQuietly();
+      return { ok: true };
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  data.schedules = data.schedules.filter((s) => s.id !== scheduleId);
+  saveSnapshot(data);
+  queueOperation({ type: "delete_schedule", payload: { schedule_id: scheduleId } });
+  return { ok: true, offline: true };
+}
+
+export async function downloadSchedulesIcs() {
+  const token = getAuthToken();
+  const response = await fetch(apiUrl("/api/schedules/export.ics"), {
+    credentials: "include",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    throw new Error("Could not export calendar file.");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "delta_schedule.ics";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// --- V2: Time Tracking ---
+
+export async function loadTimeLogs({ goalId = "", date = "" } = {}) {
+  if (loadOutbox().length === 0) {
+    try {
+      const params = new URLSearchParams();
+      if (goalId) params.set("goal_id", goalId);
+      if (date) params.set("date", date);
+      const q = params.toString();
+      const payload = await rawFetchJson(`/api/time${q ? `?${q}` : ""}`);
+      markOnline();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const goalsById = new Map(data.goals.map((g) => [g.id, g.title]));
+  const today = localTodayIso();
+  const monthPrefix = today.slice(0, 7);
+  const now = new Date(`${today}T00:00:00`);
+  const dayOffset = (now.getDay() + 6) % 7;
+  const weekStart = new Date(now);
+  weekStart.setDate(now.getDate() - dayOffset);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekStart.getDate() + 6);
+
+  let daily = 0, weekly = 0, monthly = 0, overall = 0;
+  const byGoal = new Map();
+  const entries = [];
+
+  for (const entry of [...data.time_logs].sort((a, b) => (b.date || "").localeCompare(a.date || ""))) {
+    if (goalId && entry.goal_id !== goalId) continue;
+    const mins = Number(entry.duration_minutes) || 0;
+    const d = new Date(`${entry.date}T00:00:00`);
+    const bucket = byGoal.get(entry.goal_id) || { daily: 0, weekly: 0, monthly: 0, overall: 0 };
+    overall += mins; bucket.overall += mins;
+    if (entry.date === today) { daily += mins; bucket.daily += mins; }
+    if (d >= weekStart && d <= weekEnd) { weekly += mins; bucket.weekly += mins; }
+    if ((entry.date || "").startsWith(monthPrefix)) { monthly += mins; bucket.monthly += mins; }
+    byGoal.set(entry.goal_id, bucket);
+
+    if (!date || entry.date === date) {
+      entries.push({
+        ...entry,
+        goal_title: goalsById.get(entry.goal_id) || entry.goal_id,
+        duration_label: formatDuration(mins),
+      });
+    }
+  }
+
+  return {
+    summary: {
+      today,
+      month: monthPrefix,
+      totals: {
+        daily_minutes: daily, daily_label: formatDuration(daily),
+        weekly_minutes: weekly, weekly_label: formatDuration(weekly),
+        monthly_minutes: monthly, monthly_label: formatDuration(monthly),
+        overall_minutes: overall, overall_label: formatDuration(overall),
+      },
+      by_goal: [...byGoal.entries()].map(([gid, t]) => ({
+        goal_id: gid,
+        goal_title: goalsById.get(gid) || gid,
+        daily_minutes: t.daily, daily_label: formatDuration(t.daily),
+        weekly_minutes: t.weekly, weekly_label: formatDuration(t.weekly),
+        monthly_minutes: t.monthly, monthly_label: formatDuration(t.monthly),
+        overall_minutes: t.overall, overall_label: formatDuration(t.overall),
+      })),
+    },
+    entries,
+    goals: [...data.goals],
+  };
+}
+
+export async function createTimeLog(body) {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson("/api/time", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      await refreshCacheQuietly();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const entry = {
+    id: generateTempId("t"),
+    goal_id: body.goal_id,
+    date: body.date || localTodayIso(),
+    duration_minutes: Math.round(Number(body.duration_minutes)),
+    note: String(body.note || "").trim(),
+    created_at: new Date().toISOString(),
+  };
+  data.time_logs.push(entry);
+  saveSnapshot(data);
+  queueOperation({ type: "add_time_log", payload: { ...body } });
+  return { entry, offline: true };
+}
+
+export async function removeTimeLog(timeLogId) {
+  if (loadOutbox().length === 0) {
+    try {
+      await rawFetchJson(`/api/time/${encodeURIComponent(timeLogId)}`, {
+        method: "DELETE",
+      });
+      await refreshCacheQuietly();
+      return { ok: true };
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  data.time_logs = data.time_logs.filter((t) => t.id !== timeLogId);
+  saveSnapshot(data);
+  queueOperation({ type: "delete_time_log", payload: { time_log_id: timeLogId } });
+  return { ok: true, offline: true };
+}
+
+// --- V2: Reports ---
+
+export async function loadWeeklyReport(refDate = "") {
+  const query = refDate ? `?date=${encodeURIComponent(refDate)}` : "";
+  const payload = await rawFetchJson(`/api/reports/weekly${query}`);
+  markOnline();
+  return payload;
+}
+
+export async function loadMonthlyReport(month = "") {
+  const query = month ? `?month=${encodeURIComponent(month)}` : "";
+  const payload = await rawFetchJson(`/api/reports/monthly${query}`);
+  markOnline();
+  return payload;
 }
 
 export function exportSnapshotJson() {

@@ -1,7 +1,8 @@
-"""Persistence layer for Delta V1.
+"""Persistence layer for Delta V1/V2.
 
-Handles loading and atomically saving application state to `delta_data.json`
-with UTF-8 encoding and 2-space indentation.
+Handles loading and atomically saving application state to JSON files
+with UTF-8 encoding and 2-space indentation, keeping backward compatibility
+with V1 `delta_data.json` files.
 """
 
 from __future__ import annotations
@@ -15,16 +16,30 @@ from typing import Any
 DEFAULT_DATA_FILE = Path(__file__).resolve().parent / "delta_data.json"
 
 
-def default_data() -> dict[str, list[dict[str, Any]]]:
+def default_data() -> dict[str, Any]:
     """Return a fresh copy of the default empty Delta state."""
     return {
         "goals": [],
         "daily_logs": [],
+        "goal_notes": {},
+        "schedules": [],
+        "time_logs": [],
     }
 
 
 def _resolve_path(path: str | Path | None) -> Path:
     return Path(path) if path is not None else DEFAULT_DATA_FILE
+
+
+def ensure_schema(data: dict[str, Any]) -> dict[str, Any]:
+    """Ensure optional V2 top-level sections exist without altering V1 records."""
+    if not isinstance(data.get("goal_notes"), dict):
+        data["goal_notes"] = {}
+    if not isinstance(data.get("schedules"), list):
+        data["schedules"] = []
+    if not isinstance(data.get("time_logs"), list):
+        data["time_logs"] = []
+    return data
 
 
 def _validate_structure(data: Any, target: Path) -> dict[str, Any]:
@@ -34,14 +49,14 @@ def _validate_structure(data: Any, target: Path) -> dict[str, Any]:
         raise ValueError(f"{target.name} must contain a 'goals' list.")
     if not isinstance(data.get("daily_logs"), list):
         raise ValueError(f"{target.name} must contain a 'daily_logs' list.")
-    return data
+    return ensure_schema(data)
 
 
 def load_data(path: str | Path | None = None) -> dict[str, Any]:
-    """Load Delta data from `delta_data.json`.
+    """Load Delta data from `delta_data.json` (or a per-user JSON file).
 
     If the file does not exist, initialize it with the default base state
-    `{"goals": [], "daily_logs": []}` using an atomic write and return it.
+    using an atomic write and return it.
     """
     target = _resolve_path(path)
     if not target.exists():
@@ -63,7 +78,7 @@ def load_data(path: str | Path | None = None) -> dict[str, Any]:
 
 
 def save_data(data: dict[str, Any], path: str | Path | None = None) -> Path:
-    """Atomically write Delta data to `delta_data.json` (UTF-8, 2-space indent)."""
+    """Atomically write Delta data (UTF-8, 2-space indent)."""
     target = _resolve_path(path)
     _validate_structure(data, target)
 

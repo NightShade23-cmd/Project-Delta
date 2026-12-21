@@ -91,7 +91,7 @@ export async function renderHistoryView(root, { showBanner }) {
     for (const goal of goals) {
       const option = el("option", {
         value: goal.id,
-        textContent: `${goal.title} (${goal.id})`,
+        textContent: goal.title,
       });
       if (goal.id === previous) option.selected = true;
       goalFilterSelect.appendChild(option);

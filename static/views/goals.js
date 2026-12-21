@@ -129,7 +129,6 @@ export async function renderGoalsView(root, { showBanner }, initialFilter = "all
       el("div", { className: "goal-top" }, [
         el("div", { className: "goal-heading" }, [
           el("h3", { className: "goal-title", textContent: goal.title }),
-          el("span", { className: "goal-id", textContent: goal.id }),
         ]),
         el("span", {
           className: `badge badge-${goal.status}`,
@@ -244,7 +243,7 @@ export async function renderGoalsView(root, { showBanner }, initialFilter = "all
       startDateInput.value = today;
       newDeadlineInput.value = "";
       newStatusSelect.value = "active";
-      showBanner(`Added goal "${goal.title}" (${goal.id}).`, "success");
+      showBanner(`Added goal "${goal.title}".`, "success");
       await rerenderList();
     } catch (err) {
       showBanner(err.message, "error");

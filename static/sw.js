@@ -1,11 +1,8 @@
 /**
- * Minimal Service Worker for Delta V1 PWA.
- *
- * Caches the static app shell so Delta opens offline on mobile and PC.
- * API requests and data syncing are managed by `offline_store.js`.
+ * Service Worker for Delta PWA (shell v6).
  */
 
-const CACHE_NAME = "delta-shell-v1";
+const CACHE_NAME = "delta-shell-v7";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -14,9 +11,20 @@ const APP_SHELL = [
   "/api.js",
   "/offline_store.js",
   "/dom.js",
+  "/doodles.js",
+  "/icons.js",
+  "/preferences.js",
+  "/charts.js",
+  "/reminders.js",
+  "/views/auth.js",
   "/views/today.js",
   "/views/goals.js",
+  "/views/resources.js",
+  "/views/time.js",
+  "/views/schedule.js",
+  "/views/reports.js",
   "/views/history.js",
+  "/views/settings.js",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -52,8 +60,6 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
 
-  // Network-first for app shell files so updates appear immediately online,
-  // with reliable cache fallback when offline.
   event.respondWith(
     fetch(request)
       .then((response) => {

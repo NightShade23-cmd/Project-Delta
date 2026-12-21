@@ -108,7 +108,7 @@ export async function renderTodayView(root, { showBanner, navigateTo }) {
             el("span", { className: "attendance-goal-title", textContent: goal.title }),
             el("span", {
               className: "attendance-goal-meta",
-              textContent: `${goal.id} · Started ${goal.start_date} · Deadline: ${formatDeadline(goal.deadline)}`,
+              textContent: `Started ${goal.start_date} · Deadline: ${formatDeadline(goal.deadline)}`,
             }),
           ]),
           el("div", { className: "toggle-group", role: "group", "aria-label": `Attendance for ${goal.title}` }, [

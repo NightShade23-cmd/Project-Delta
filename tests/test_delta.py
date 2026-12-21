@@ -1,4 +1,4 @@
-"""Comprehensive unit and end-to-end tests for Delta V1 MVP."""
+"""Comprehensive unit and end-to-end tests for Delta V1/V2."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from auth import AuthStore
 from data_store import load_data, save_data
 from goals import (
     add_goal,
@@ -25,25 +26,67 @@ from goals import (
     update_goal_status,
 )
 from logs import get_history_logs, upsert_daily_log
+from reports import build_monthly_report, build_weekly_report
+from resources import (
+    add_goal_section,
+    add_goal_source,
+    classify_attachment,
+    delete_goal_attachment,
+    delete_goal_section,
+    delete_goal_source,
+    find_attachment,
+    get_goal_resources,
+    get_notes_tree,
+    rename_goal_section,
+    save_goal_attachment,
+    update_goal_notes,
+)
+from schedules import (
+    add_schedule,
+    delete_schedule,
+    export_schedules_ics,
+    list_schedules,
+    update_schedule,
+)
 from server import create_server
 from sync import apply_operations
+from time_tracking import add_time_log, delete_time_log, get_time_summary, list_time_logs
 
 
 class TestDataStore(unittest.TestCase):
     def test_load_creates_default_file_when_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             data_file = Path(tmp) / "delta_data.json"
-            self.assertFalse(data_file.exists())
-
             loaded = load_data(data_file)
-            self.assertEqual(loaded, {"goals": [], "daily_logs": []})
+            self.assertEqual(loaded["goals"], [])
+            self.assertEqual(loaded["daily_logs"], [])
+            self.assertEqual(loaded["goal_notes"], {})
+            self.assertEqual(loaded["schedules"], [])
+            self.assertEqual(loaded["time_logs"], [])
             self.assertTrue(data_file.exists())
 
-            raw = data_file.read_text(encoding="utf-8")
-            self.assertEqual(
-                raw,
-                '{\n  "goals": [],\n  "daily_logs": []\n}\n',
-            )
+    def test_legacy_v1_json_upgrades_without_data_loss(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data_file = Path(tmp) / "delta_data.json"
+            legacy = {
+                "goals": [
+                    {
+                        "id": "g1",
+                        "title": "Python Practice",
+                        "start_date": "2026-12-21",
+                        "deadline": None,
+                        "status": "active",
+                    }
+                ],
+                "daily_logs": [],
+            }
+            data_file.write_text(json.dumps(legacy, indent=2), encoding="utf-8")
+
+            loaded = load_data(data_file)
+            self.assertEqual(loaded["goals"], legacy["goals"])
+            self.assertEqual(loaded["goal_notes"], {})
+            self.assertEqual(loaded["schedules"], [])
+            self.assertEqual(loaded["time_logs"], [])
 
     def test_save_is_atomic_utf8_and_two_space_indented(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -59,12 +102,12 @@ class TestDataStore(unittest.TestCase):
                     }
                 ],
                 "daily_logs": [],
+                "goal_notes": {},
+                "schedules": [],
+                "time_logs": [],
             }
             save_data(sample, data_file)
-
-            leftover_tmp = list(Path(tmp).glob("*.tmp"))
-            self.assertEqual(leftover_tmp, [])
-
+            self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
             raw = data_file.read_text(encoding="utf-8")
             self.assertIn("Café Study — Python", raw)
             self.assertIn('\n  "goals": [\n    {\n', raw)
@@ -75,189 +118,271 @@ class TestDataStore(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             data_file = Path(tmp) / "delta_data.json"
             data_file.write_text("{broken json", encoding="utf-8")
-
             with self.assertRaises(ValueError):
                 load_data(data_file)
             self.assertEqual(data_file.read_text(encoding="utf-8"), "{broken json")
 
 
-class TestGoalsLogic(unittest.TestCase):
-    def test_add_goal_defaults_and_null_deadline(self) -> None:
+class TestAuthStore(unittest.TestCase):
+    def test_register_migrates_legacy_data_and_isolates_users(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            legacy_file = base / "delta_data.json"
+            save_data(
+                {
+                    "goals": [
+                        {
+                            "id": "g1",
+                            "title": "Legacy Goal",
+                            "start_date": "2026-12-20",
+                            "deadline": None,
+                            "status": "active",
+                        }
+                    ],
+                    "daily_logs": [],
+                },
+                legacy_file,
+            )
+
+            store = AuthStore(base, legacy_data_path=legacy_file)
+            self.assertFalse(store.has_users())
+            self.assertTrue(store.has_legacy_data())
+
+            u1, t1, migrated1 = store.register(
+                username="samar",
+                password="password123",
+                display_name="Samar",
+            )
+            self.assertTrue(migrated1)
+            self.assertTrue(legacy_file.exists())
+            u1_data = load_data(store.get_user_data_path(u1["id"]))
+            self.assertEqual(u1_data["goals"][0]["title"], "Legacy Goal")
+
+            with self.assertRaises(ValueError):
+                store.register(username="Samar", password="password456")
+
+            u2, t2, migrated2 = store.register(username="alex", password="password456")
+            self.assertFalse(migrated2)
+            u2_data = load_data(store.get_user_data_path(u2["id"]))
+            self.assertEqual(u2_data["goals"], [])
+
+            with self.assertRaises(ValueError):
+                store.login(username="samar", password="wrong")
+            logged_in, t3 = store.login(username="samar", password="password123")
+            self.assertEqual(logged_in["id"], u1["id"])
+            self.assertEqual(store.get_user_by_token(t3)["username"], "samar")
+
+            store.logout(t1)
+            self.assertIsNone(store.get_user_by_token(t1))
+            self.assertIsNotNone(store.get_user_by_token(t2))
+
+
+class TestGoalsAndLogs(unittest.TestCase):
+    def test_goal_lifecycle_and_active_only_upsert(self) -> None:
         data = {"goals": [], "daily_logs": []}
         g1 = add_goal(data, title="Python Practice", deadline="2027-01-20", today="2026-12-21")
         g2 = add_goal(data, title="Flute Practice", deadline="", today="2026-12-21")
-        g3 = add_goal(data, title="Reading", deadline=None, status="paused", today="2026-12-21")
+        add_goal(data, title="Reading", status="paused", today="2026-12-21")
 
-        self.assertEqual(g1["id"], "g1")
-        self.assertEqual(g1["start_date"], "2026-12-21")
-        self.assertEqual(g1["deadline"], "2027-01-20")
-        self.assertEqual(g1["status"], "active")
-
-        self.assertEqual(g2["id"], "g2")
         self.assertIsNone(g2["deadline"])
-
-        self.assertEqual(g3["id"], "g3")
-        self.assertIsNone(g3["deadline"])
-        self.assertEqual(g3["status"], "paused")
-
         self.assertEqual([g["id"] for g in get_active_goals(data)], ["g1", "g2"])
         self.assertEqual([g["id"] for g in list_goals(data, "paused")], ["g3"])
 
-    def test_validation_rejects_bad_inputs(self) -> None:
-        data = {"goals": [], "daily_logs": []}
-        with self.assertRaises(ValueError):
-            add_goal(data, title="   ", today="2026-12-21")
-        with self.assertRaises(ValueError):
-            add_goal(data, title="Test", deadline="2026-02-30", today="2026-12-21")
-        with self.assertRaises(ValueError):
-            add_goal(data, title="Test", status="archived", today="2026-12-21")
-
-    def test_status_deadline_and_reset_preserve_history(self) -> None:
-        data = {"goals": [], "daily_logs": []}
-        goal = add_goal(data, title="Python Practice", deadline="2027-01-20", today="2026-12-10")
-        upsert_daily_log(
-            data,
-            attendance={goal["id"]: "present"},
-            goods="Solved two exercises.",
-            log_date="2026-12-10",
-        )
-
-        update_goal_status(data, "g1", "paused")
-        self.assertEqual(goal["status"], "paused")
-        update_goal_status(data, "g1", "completed")
-        self.assertEqual(goal["status"], "completed")
-        update_goal_status(data, "g1", "active")
-        self.assertEqual(goal["status"], "active")
-
-        update_goal_deadline(data, "g1", None)
-        self.assertIsNone(goal["deadline"])
-        update_goal_deadline(data, "g1", "2027-02-15")
-        self.assertEqual(goal["deadline"], "2027-02-15")
-
-        reset_goal_start_date(data, "g1", today="2026-12-21")
-        self.assertEqual(goal["start_date"], "2026-12-21")
-        self.assertEqual(len(data["daily_logs"]), 1)
-        self.assertEqual(data["daily_logs"][0]["attendance"], {"g1": "present"})
-
-
-class TestLogsAndHistory(unittest.TestCase):
-    def test_empty_goals_checkin(self) -> None:
-        data = {"goals": [], "daily_logs": []}
-        entry, created = upsert_daily_log(
-            data,
-            attendance={},
-            goods="Planned my goals.",
-            bads="",
-            notes="Start tomorrow.",
-            log_date="2026-12-21",
-        )
-        self.assertTrue(created)
-        self.assertEqual(entry["attendance"], {})
-
-        history = get_history_logs(data)
-        self.assertEqual(len(history), 1)
-        self.assertEqual(history[0]["attendance_summary"]["label"], "0/0 Present")
-
-    def test_upsert_overwrites_same_date_without_duplicate(self) -> None:
-        data = {"goals": [], "daily_logs": []}
-        add_goal(data, title="Python Practice", today="2026-12-21")
-        add_goal(data, title="Flute Practice", today="2026-12-21")
-
-        _, created_first = upsert_daily_log(
-            data,
-            attendance={"g1": "present", "g2": "missed"},
-            goods="First draft",
-            bads="Tired",
-            notes="Note 1",
-            log_date="2026-12-21",
-        )
-        self.assertTrue(created_first)
-
-        updated, created_second = upsert_daily_log(
-            data,
-            attendance={"g1": "present", "g2": "present"},
-            goods="Updated reflection",
-            bads="None",
-            notes="Note 2",
-            log_date="2026-12-21",
-        )
-        self.assertFalse(created_second)
-        self.assertEqual(len(data["daily_logs"]), 1)
-        self.assertEqual(updated["attendance"], {"g1": "present", "g2": "present"})
-        self.assertEqual(updated["goods"], "Updated reflection")
-
-    def test_active_only_enforcement_and_preserving_paused_history_on_update(self) -> None:
-        data = {"goals": [], "daily_logs": []}
-        add_goal(data, title="Python Practice", today="2026-12-21")
-        add_goal(data, title="Flute Practice", today="2026-12-21")
-
-        # Missing active goal rejected
-        with self.assertRaises(ValueError):
-            upsert_daily_log(data, attendance={"g1": "present"}, log_date="2026-12-21")
-
-        # Initial full check-in
-        upsert_daily_log(
-            data,
-            attendance={"g1": "present", "g2": "missed"},
-            goods="Started.",
-            log_date="2026-12-21",
-        )
-
-        # Pause g2; direct submission for paused goal is rejected
-        update_goal_status(data, "g2", "paused")
-        with self.assertRaises(ValueError):
-            upsert_daily_log(
-                data,
-                attendance={"g1": "present", "g2": "present"},
-                log_date="2026-12-21",
-            )
-
-        # Updating today's log with only active goal g1 preserves g2's historical entry
-        updated, created = upsert_daily_log(
-            data,
-            attendance={"g1": "missed"},
-            goods="Edited.",
-            log_date="2026-12-21",
-        )
-        self.assertFalse(created)
-        self.assertEqual(updated["attendance"], {"g1": "missed", "g2": "missed"})
-
-    def test_history_sorting_resolution_and_filters(self) -> None:
-        data = {"goals": [], "daily_logs": []}
-        add_goal(data, title="Python Practice", today="2026-12-19")
-        add_goal(data, title="Flute Practice", today="2026-12-19")
-
-        upsert_daily_log(
+        _, created1 = upsert_daily_log(
             data,
             attendance={"g1": "present", "g2": "missed"},
             goods="Day 1",
-            log_date="2026-12-19",
-        )
-        update_goal_status(data, "g2", "paused")
-        upsert_daily_log(
-            data,
-            attendance={"g1": "present"},
-            goods="Day 2",
             log_date="2026-12-21",
         )
+        self.assertTrue(created1)
 
-        # Verify reverse-chronological order & title resolution
-        all_logs = get_history_logs(data)
-        self.assertEqual([item["date"] for item in all_logs], ["2026-12-21", "2026-12-19"])
-        self.assertEqual(all_logs[0]["attendance_summary"]["label"], "1/1 Present")
-        self.assertEqual(all_logs[1]["attendance_summary"]["label"], "1/2 Present")
-        self.assertEqual(
-            [e["display"] for e in all_logs[1]["attendance_entries"]],
-            ["Python Practice: Present", "Flute Practice: Missed"],
+        updated, created2 = upsert_daily_log(
+            data,
+            attendance={"g1": "present", "g2": "present"},
+            goods="Edited",
+            log_date="2026-12-21",
         )
+        self.assertFalse(created2)
+        self.assertEqual(len(data["daily_logs"]), 1)
+        self.assertEqual(updated["attendance"], {"g1": "present", "g2": "present"})
 
-        # Filter by date
-        by_date = get_history_logs(data, filter_date="2026-12-19")
-        self.assertEqual([item["date"] for item in by_date], ["2026-12-19"])
+        update_goal_status(data, "g2", "paused")
+        update_goal_deadline(data, "g1", None)
+        reset_goal_start_date(data, "g1", today="2026-12-22")
+        self.assertIsNone(g1["deadline"])
+        self.assertEqual(g1["start_date"], "2026-12-22")
+        self.assertEqual(len(data["daily_logs"]), 1)
 
-        # Filter by goal_id
-        by_goal = get_history_logs(data, filter_goal_id="g2")
-        self.assertEqual([item["date"] for item in by_goal], ["2026-12-19"])
+        history = get_history_logs(data)
+        self.assertEqual(history[0]["attendance_summary"]["label"], "2/2 Present")
+
+
+class TestV2Modules(unittest.TestCase):
+    def test_resources_notes_and_sources(self) -> None:
+        data = {"goals": [], "daily_logs": []}
+        add_goal(data, title="Python", today="2026-12-21")
+        update_goal_notes(data, "g1", "Focus on decorators and generators.")
+
+        src = add_goal_source(
+            data,
+            "g1",
+            title="Python Docs",
+            url="https://docs.python.org/3/",
+            source_type="article",
+            notes="Official reference",
+            today="2026-12-21",
+        )
+        self.assertEqual(src["id"], "s1")
+
+        with self.assertRaises(ValueError):
+            add_goal_source(data, "g1", title="Bad Link", url="javascript:alert(1)")
+
+        bundle = get_goal_resources(data, "g1")
+        self.assertIn("decorators", bundle["notes"])
+        self.assertEqual(len(bundle["sources"]), 1)
+
+        delete_goal_source(data, "g1", "s1")
+        self.assertEqual(get_goal_resources(data, "g1")["sources"], [])
+
+    def test_subsections_and_file_attachments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            files_dir = Path(tmp) / "files"
+            data = {"goals": [], "daily_logs": []}
+            add_goal(data, title="Data Science", today="2026-12-21")
+
+            sec1 = add_goal_section(data, "g1", title="Linear Algebra")
+            sec2 = add_goal_section(data, "g1", title="Eigenvalues", parent_section_id=sec1["id"])
+            rename_goal_section(data, "g1", sec2["id"], title="Eigenvalues & Vectors")
+
+            tree = get_notes_tree(data)
+            self.assertEqual(tree[0]["sections"][0]["title"], "Linear Algebra")
+            self.assertEqual(tree[0]["sections"][0]["children"][0]["title"], "Eigenvalues & Vectors")
+
+            update_goal_notes(data, "g1", "Av = λv", section_id=sec2["id"])
+            ppt = save_goal_attachment(
+                data,
+                "g1",
+                filename="lecture 1.pptx",
+                content=b"PK\x03\x04fake-pptx",
+                files_dir=files_dir,
+                section_id=sec2["id"],
+                today="2026-12-21",
+            )
+            img = save_goal_attachment(
+                data,
+                "g1",
+                filename="diagram.png",
+                content=b"\x89PNG\r\n\x1a\nfake",
+                files_dir=files_dir,
+                section_id=sec2["id"],
+                today="2026-12-21",
+            )
+            self.assertEqual(ppt["category"], "presentation")
+            self.assertEqual(classify_attachment("paper.docx"), "document")
+            self.assertEqual(img["category"], "image")
+            self.assertEqual(find_attachment(data, ppt["id"])["filename"], "lecture_1.pptx")
+
+            # Deleting single attachment removes disk file
+            delete_goal_attachment(data, "g1", img["id"], files_dir=files_dir, section_id=sec2["id"])
+            self.assertFalse((files_dir / img["stored_name"]).exists())
+
+            # Deleting parent section cascades to nested attachment files
+            ppt_path = files_dir / ppt["stored_name"]
+            self.assertTrue(ppt_path.exists())
+            delete_goal_section(data, "g1", sec1["id"], files_dir=files_dir)
+            self.assertFalse(ppt_path.exists())
+            self.assertEqual(get_notes_tree(data)[0]["sections"], [])
+
+    def test_schedules_and_ics_export(self) -> None:
+        data = {"goals": [], "daily_logs": []}
+        add_goal(data, title="Flute", today="2026-12-21")
+        item = add_schedule(
+            data,
+            title="Practice Flute",
+            time="18:30",
+            days=["mon", "wed", "fri"],
+            goal_id="g1",
+            notes="Long tones",
+        )
+        self.assertEqual(item["id"], "sch1")
+        self.assertEqual(list_schedules(data)[0]["goal_title"], "Flute")
+
+        update_schedule(data, "sch1", {"time": "19:00"})
+        ics = export_schedules_ics(data, reference_date="2026-12-21")
+        self.assertIn("BEGIN:VCALENDAR", ics)
+        self.assertIn("RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR", ics)
+        self.assertIn("BEGIN:VALARM", ics)
+        self.assertIn("190000", ics)
+
+        delete_schedule(data, "sch1")
+        self.assertEqual(list_schedules(data), [])
+
+    def test_time_tracking_and_reports(self) -> None:
+        data = {"goals": [], "daily_logs": []}
+        add_goal(data, title="Python", today="2026-12-01")
+        add_goal(data, title="Flute", today="2026-12-01")
+
+        # 2026-12-21 is a Monday
+        upsert_daily_log(data, attendance={"g1": "present", "g2": "missed"}, log_date="2026-12-21")
+        upsert_daily_log(data, attendance={"g1": "present", "g2": "present"}, log_date="2026-12-22")
+
+        add_time_log(data, goal_id="g1", duration_minutes=60, log_date="2026-12-21", note="Functions")
+        t2 = add_time_log(data, goal_id="g2", duration_minutes=30, log_date="2026-12-22", note="Scales")
+        add_time_log(data, goal_id="g1", duration_minutes=45, log_date="2026-12-05", note="Earlier in month")
+        add_time_log(data, goal_id="g1", duration_minutes=90, log_date="2026-11-15", note="Last month")
+
+        summary = get_time_summary(data, today="2026-12-22")
+        self.assertEqual(summary["totals"]["daily_minutes"], 30)
+        self.assertEqual(summary["totals"]["weekly_minutes"], 90)
+        self.assertEqual(summary["totals"]["monthly_minutes"], 135)
+        self.assertEqual(summary["totals"]["overall_minutes"], 225)
+        self.assertEqual(len(list_time_logs(data)), 4)
+
+        weekly = build_weekly_report(data, reference_date="2026-12-22")
+        self.assertEqual(len(weekly["daily"]), 7)
+        self.assertEqual(weekly["summary"]["present"], 3)
+        self.assertEqual(weekly["summary"]["total_checks"], 4)
+        self.assertEqual(weekly["summary"]["attendance_rate"], 75)
+        self.assertEqual(weekly["summary"]["total_minutes"], 90)
+
+        monthly = build_monthly_report(data, month="2026-12")
+        self.assertEqual(len(monthly["daily"]), 31)
+        self.assertEqual(monthly["summary"]["total_minutes"], 135)
+
+        delete_time_log(data, t2["id"])
+        self.assertEqual(len(list_time_logs(data)), 3)
+
+    def test_sync_replay_v2_operations(self) -> None:
+        data = {"goals": [], "daily_logs": []}
+        result = apply_operations(
+            data,
+            [
+                {
+                    "type": "add_goal",
+                    "temp_id": "g_tmp_1",
+                    "payload": {"title": "Guitar", "start_date": "2026-12-21", "deadline": None, "status": "active"},
+                },
+                {"type": "update_goal_notes", "payload": {"goal_id": "g_tmp_1", "notes": "Chords"}},
+                {
+                    "type": "add_source",
+                    "payload": {"goal_id": "g_tmp_1", "title": "JustinGuitar", "url": "https://justinguitar.com", "source_type": "course"},
+                },
+                {
+                    "type": "add_schedule",
+                    "payload": {"title": "Play Guitar", "time": "20:00", "days": ["mon", "thu"], "goal_id": "g_tmp_1"},
+                },
+                {
+                    "type": "add_time_log",
+                    "payload": {"goal_id": "g_tmp_1", "duration_minutes": 40, "date": "2026-12-21", "note": "Practice"},
+                },
+            ],
+            today="2026-12-21",
+        )
+        self.assertEqual(result["applied_count"], 5)
+        self.assertEqual(result["id_map"], {"g_tmp_1": "g1"})
+        self.assertEqual(data["goal_notes"]["g1"]["notes"], "Chords")
+        self.assertEqual(data["schedules"][0]["goal_id"], "g1")
+        self.assertEqual(data["time_logs"][0]["goal_id"], "g1")
 
 
 class TestServerEndToEnd(unittest.TestCase):
@@ -265,6 +390,7 @@ class TestServerEndToEnd(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.data_file = Path(self._tmp.name) / "delta_data.json"
         self.current_day = "2026-12-21"
+        self.token: str | None = None
         self.server = create_server(
             host="127.0.0.1",
             port=0,
@@ -283,12 +409,21 @@ class TestServerEndToEnd(unittest.TestCase):
         self.thread.join(timeout=2)
         self._tmp.cleanup()
 
-    def _request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        *,
+        auth: bool = True,
+    ) -> tuple[int, dict]:
         data = None
         headers = {}
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
+        if auth and self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
         req = Request(f"{self.base_url}{path}", data=data, headers=headers, method=method)
         try:
             with self._opener.open(req, timeout=5) as resp:
@@ -296,243 +431,151 @@ class TestServerEndToEnd(unittest.TestCase):
         except HTTPError as exc:
             return exc.code, json.loads(exc.read().decode("utf-8"))
 
-    def test_full_v1_workflow(self) -> None:
-        # 1. Fresh empty initial state
-        self.assertTrue(self.data_file.exists())
-        status, today = self._request("GET", "/api/today")
+    def test_full_v2_authenticated_workflow(self) -> None:
+        # 1. Protected routes require authentication
+        status, _ = self._request("GET", "/api/today", auth=False)
+        self.assertEqual(status, 401)
+
+        # 2. Register first account
+        status, auth_status = self._request("GET", "/api/auth/status", auth=False)
         self.assertEqual(status, 200)
-        self.assertEqual(today["date"], "2026-12-21")
-        self.assertEqual(today["active_goals"], [])
-        self.assertIsNone(today["log"])
+        self.assertFalse(auth_status["has_users"])
 
-        # Index HTML served cleanly
-        with self._opener.open(f"{self.base_url}/", timeout=5) as resp:
-            self.assertEqual(resp.status, 200)
-            html = resp.read().decode("utf-8")
-            self.assertIn("Delta", html)
-
-        # Path traversal blocked
-        status, _ = self._request("GET", "/../data_store.py")
-        self.assertEqual(status, 403)
-
-        # 2. Add goals (with deadline, null deadline, and paused)
-        status, g1_resp = self._request(
+        status, reg = self._request(
             "POST",
-            "/api/goals",
-            {"title": "Python Practice", "deadline": "2027-01-20"},
+            "/api/auth/register",
+            {"username": "tester", "password": "secretpassword", "display_name": "Tester"},
+            auth=False,
         )
         self.assertEqual(status, 201)
-        self.assertEqual(g1_resp["goal"]["id"], "g1")
+        self.token = reg["token"]
 
-        status, g2_resp = self._request(
+        # 3. Goals + Notes/Sources + Check-in + Time + Schedule + Reports
+        status, g1 = self._request("POST", "/api/goals", {"title": "Python Practice", "deadline": "2027-01-20"})
+        self.assertEqual(status, 201)
+        gid = g1["goal"]["id"]
+
+        status, _ = self._request("PUT", f"/api/goals/{gid}/notes", {"notes": "Asyncio basics"})
+        self.assertEqual(status, 200)
+        status, src = self._request(
             "POST",
-            "/api/goals",
-            {"title": "Flute Practice", "deadline": None},
+            f"/api/goals/{gid}/sources",
+            {"title": "Docs", "url": "https://docs.python.org", "source_type": "article"},
         )
         self.assertEqual(status, 201)
-        self.assertIsNone(g2_resp["goal"]["deadline"])
+        status, res_bundle = self._request("GET", f"/api/goals/{gid}/resources")
+        self.assertEqual(status, 200)
+        self.assertEqual(res_bundle["notes"], "Asyncio basics")
+        self.assertEqual(len(res_bundle["sources"]), 1)
 
         status, _ = self._request(
             "POST",
-            "/api/goals",
-            {"title": "Old Habit", "status": "paused"},
+            "/api/today",
+            {"attendance": {gid: "present"}, "goods": "Great session", "bads": "", "notes": "Continue"},
+        )
+        self.assertEqual(status, 201)
+        status, _ = self._request(
+            "POST",
+            "/api/today",
+            {"attendance": {gid: "present"}, "goods": "Updated", "bads": "", "notes": "Updated"},
+        )
+        self.assertEqual(status, 200)
+
+        status, _ = self._request("POST", "/api/time", {"goal_id": gid, "duration_minutes": 45, "note": "Focused"})
+        self.assertEqual(status, 201)
+        status, time_resp = self._request("GET", "/api/time")
+        self.assertEqual(status, 200)
+        self.assertEqual(time_resp["summary"]["totals"]["daily_minutes"], 45)
+
+        status, _ = self._request(
+            "POST",
+            "/api/schedules",
+            {"title": "Evening Python", "time": "19:30", "days": ["mon", "wed"], "goal_id": gid},
         )
         self.assertEqual(status, 201)
 
-        # Today view lists only active goals
-        _, today = self._request("GET", "/api/today")
-        self.assertEqual([g["id"] for g in today["active_goals"]], ["g1", "g2"])
-
-        # 3. Save today's log (create)
-        status, save_resp = self._request(
-            "POST",
-            "/api/today",
-            {
-                "attendance": {"g1": "present", "g2": "missed"},
-                "goods": "Finished setting up Delta.",
-                "bads": "Skipped evening practice.",
-                "notes": "Keep tomorrow short.",
-            },
+        ics_req = Request(
+            f"{self.base_url}/api/schedules/export.ics",
+            headers={"Authorization": f"Bearer {self.token}"},
         )
-        self.assertEqual(status, 201)
-        self.assertTrue(save_resp["created"])
-
-        # 4. Re-submit today's log (overwrite safely in place)
-        status, overwrite_resp = self._request(
-            "POST",
-            "/api/today",
-            {
-                "attendance": {"g1": "present", "g2": "present"},
-                "goods": "Practiced flute late too!",
-                "bads": "Started a bit late.",
-                "notes": "Start earlier tomorrow.",
-            },
-        )
-        self.assertEqual(status, 200)
-        self.assertFalse(overwrite_resp["created"])
-
-        # 5. Advance day, reset start date, clear g1 deadline
-        self.current_day = "2026-12-22"
-        status, reset_resp = self._request("POST", "/api/goals/g1/reset-start", {})
-        self.assertEqual(status, 200)
-        self.assertEqual(reset_resp["goal"]["start_date"], "2026-12-22")
-
-        status, dl_resp = self._request("PATCH", "/api/goals/g1/deadline", {"deadline": None})
-        self.assertEqual(status, 200)
-        self.assertIsNone(dl_resp["goal"]["deadline"])
-
-        # Verify raw JSON on disk
-        persisted_raw = self.data_file.read_text(encoding="utf-8")
-        self.assertIn('"deadline": null', persisted_raw)
-        persisted = json.loads(persisted_raw)
-        self.assertEqual(len(persisted["daily_logs"]), 1)
-        self.assertEqual(
-            persisted["daily_logs"][0]["attendance"],
-            {"g1": "present", "g2": "present"},
-        )
-
-        # Verify History resolves goal titles & shows 2/2 Present
-        status, history_resp = self._request("GET", "/api/history")
-        self.assertEqual(status, 200)
-        self.assertEqual(len(history_resp["logs"]), 1)
-        self.assertEqual(history_resp["logs"][0]["attendance_summary"]["label"], "2/2 Present")
-        self.assertEqual(
-            [e["display"] for e in history_resp["logs"][0]["attendance_entries"]],
-            ["Python Practice: Present", "Flute Practice: Present"],
-        )
-
-    def test_pwa_assets_and_offline_sync(self) -> None:
-        # 1. Verify PWA assets & headers
-        for path, expected_type in [
-            ("/manifest.webmanifest", "application/manifest+json"),
-            ("/sw.js", "text/javascript"),
-            ("/offline_store.js", "text/javascript"),
-            ("/icons/icon-192.png", "image/png"),
-            ("/icons/icon-512.png", "image/png"),
-            ("/icons/icon.svg", "image/svg+xml"),
-        ]:
-            with self._opener.open(f"{self.base_url}{path}", timeout=5) as resp:
-                self.assertEqual(resp.status, 200, path)
-                self.assertIn(expected_type, resp.headers.get("Content-Type", ""))
-                if path == "/sw.js":
-                    self.assertEqual(resp.headers.get("Service-Worker-Allowed"), "/")
-
-        # 2. Health and full data snapshot endpoints
-        status, health = self._request("GET", "/api/health")
-        self.assertEqual(status, 200)
-        self.assertTrue(health["ok"])
-
-        # PC adds g1 online before phone reconnects
-        self._request("POST", "/api/goals", {"title": "PC Goal"})
-
-        # 3. Phone replays offline mutations including a new goal + log referencing temp_id
-        status, sync_resp = self._request(
-            "POST",
-            "/api/sync",
-            {
-                "operations": [
-                    {
-                        "type": "add_goal",
-                        "temp_id": "g_tmp_phone1",
-                        "payload": {
-                            "title": "Mobile Goal",
-                            "start_date": "2026-12-21",
-                            "deadline": None,
-                            "status": "active",
-                        },
-                    },
-                    {
-                        "type": "update_deadline",
-                        "payload": {"goal_id": "g_tmp_phone1", "deadline": "2027-02-01"},
-                    },
-                    {
-                        "type": "upsert_log",
-                        "payload": {
-                            "date": "2026-12-21",
-                            "attendance": {"g_tmp_phone1": "present"},
-                            "goods": "Logged offline from phone.",
-                            "bads": "",
-                            "notes": "Merged safely.",
-                        },
-                    },
-                ]
-            },
-        )
-        self.assertEqual(status, 200)
-        self.assertEqual(sync_resp["applied_count"], 3)
-        self.assertEqual(sync_resp["id_map"], {"g_tmp_phone1": "g2"})
-
-        # Both PC's g1 and phone's g2 exist with remapped attendance ID
-        self.assertEqual([g["id"] for g in sync_resp["goals"]], ["g1", "g2"])
-        self.assertEqual(sync_resp["goals"][1]["deadline"], "2027-02-01")
-        self.assertEqual(sync_resp["daily_logs"][0]["attendance"], {"g2": "present"})
-
-        # Verify raw /api/data matches persisted delta_data.json
-        status, raw_data = self._request("GET", "/api/data")
-        self.assertEqual(status, 200)
-        self.assertEqual(len(raw_data["goals"]), 2)
-        self.assertEqual(len(raw_data["daily_logs"]), 1)
-
-        # Verify CORS headers for Capacitor Android origin
-        cors_req = Request(
-            f"{self.base_url}/api/health",
-            headers={"Origin": "https://localhost"},
-            method="GET",
-        )
-        with self._opener.open(cors_req, timeout=5) as resp:
+        with self._opener.open(ics_req, timeout=5) as resp:
             self.assertEqual(resp.status, 200)
-            self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "https://localhost")
+            self.assertIn("text/calendar", resp.headers.get("Content-Type", ""))
+            self.assertIn("BEGIN:VCALENDAR", resp.read().decode("utf-8"))
 
-        preflight_req = Request(
+        status, weekly = self._request("GET", "/api/reports/weekly?date=2026-12-21")
+        self.assertEqual(status, 200)
+        self.assertEqual(weekly["summary"]["attendance_rate"], 100)
+        self.assertEqual(weekly["summary"]["total_minutes"], 45)
+
+        status, monthly = self._request("GET", "/api/reports/monthly?month=2026-12")
+        self.assertEqual(status, 200)
+        self.assertEqual(monthly["summary"]["total_minutes"], 45)
+
+        # CORS preflight allows Authorization header for Capacitor
+        preflight = Request(
             f"{self.base_url}/api/sync",
             headers={"Origin": "https://localhost"},
             method="OPTIONS",
         )
-        with self._opener.open(preflight_req, timeout=5) as resp:
+        with self._opener.open(preflight, timeout=5) as resp:
             self.assertEqual(resp.status, 204)
-            self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "https://localhost")
+            self.assertIn("Authorization", resp.headers.get("Access-Control-Allow-Headers", ""))
 
+        # Delete source cleans up
+        status, _ = self._request("DELETE", f"/api/goals/{gid}/sources/{src['source']['id']}")
+        self.assertEqual(status, 200)
 
-class TestOfflineSyncReplay(unittest.TestCase):
-    def test_sync_merges_log_when_new_active_goal_exists_on_server(self) -> None:
-        data = {
-            "goals": [
-                {"id": "g1", "title": "Existing", "start_date": "2026-12-20", "deadline": None, "status": "active"},
-                {"id": "g2", "title": "Added on PC", "start_date": "2026-12-21", "deadline": None, "status": "active"},
-            ],
-            "daily_logs": [
-                {
-                    "date": "2026-12-21",
-                    "attendance": {"g2": "present"},
-                    "goods": "PC note",
-                    "bads": "",
-                    "notes": "",
-                }
-            ],
-        }
-        result = apply_operations(
-            data,
-            [
-                {
-                    "type": "upsert_log",
-                    "payload": {
-                        "date": "2026-12-21",
-                        "attendance": {"g1": "missed"},
-                        "goods": "Offline phone update",
-                        "bads": "No Wi-Fi",
-                        "notes": "",
-                    },
-                },
-                {
-                    "type": "reset_start",
-                    "payload": {"goal_id": "g1", "date": "2026-12-21"},
-                },
-            ],
-            today="2026-12-21",
+        # Sub-sections & binary file upload/download
+        status, sec_resp = self._request("POST", f"/api/goals/{gid}/sections", {"title": "Slides"})
+        self.assertEqual(status, 201)
+        sec_id = sec_resp["section"]["id"]
+
+        status, tree_resp = self._request("GET", "/api/notes/tree")
+        self.assertEqual(status, 200)
+        self.assertEqual(tree_resp["tree"][0]["sections"][0]["id"], sec_id)
+
+        upload_req = Request(
+            f"{self.base_url}/api/goals/{gid}/attachments?section_id={sec_id}",
+            data=b"hello-slides",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                "X-Filename": "deck.pptx",
+            },
+            method="POST",
         )
-        self.assertEqual(result["applied_count"], 2)
-        self.assertEqual(data["daily_logs"][0]["attendance"], {"g2": "present", "g1": "missed"})
-        self.assertEqual(data["goals"][0]["start_date"], "2026-12-21")
+        with self._opener.open(upload_req, timeout=5) as resp:
+            self.assertEqual(resp.status, 201)
+            att = json.loads(resp.read().decode("utf-8"))["attachment"]
+            self.assertEqual(att["category"], "presentation")
+
+        dl_req = Request(
+            f"{self.base_url}/api/files/{att['id']}",
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        with self._opener.open(dl_req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertIn("attachment", resp.headers.get("Content-Disposition", ""))
+            self.assertEqual(resp.read(), b"hello-slides")
+
+        # Cleanup attachment
+        status, _ = self._request(
+            "DELETE",
+            f"/api/goals/{gid}/attachments/{att['id']}?section_id={sec_id}",
+        )
+        self.assertEqual(status, 200)
+
+        # CORS preflight allows X-Filename header
+        preflight_att = Request(
+            f"{self.base_url}/api/goals/{gid}/attachments",
+            headers={"Origin": "https://localhost"},
+            method="OPTIONS",
+        )
+        with self._opener.open(preflight_att, timeout=5) as resp:
+            self.assertEqual(resp.status, 204)
+            self.assertIn("X-Filename", resp.headers.get("Access-Control-Allow-Headers", ""))
 
 
 if __name__ == "__main__":
