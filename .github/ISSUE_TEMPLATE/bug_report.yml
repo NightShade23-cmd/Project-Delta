@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a problem or unexpected behavior in Delta
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows Desktop (Delta.exe)
+        - Android APK
+        - Browser / PWA (PC)
+        - Browser / PWA (iOS)
+        - Running from source (python main.py)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or Commit
+      placeholder: e.g., v2.0.0
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See error ...
+    validations:
+      required: true

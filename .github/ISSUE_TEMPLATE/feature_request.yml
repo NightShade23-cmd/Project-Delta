@@ -1,0 +1,28 @@
+name: Feature Request
+description: Suggest an idea or improvement for Delta V3
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Describe the feature
+      description: What problem would this solve, and how should it work?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Today / Daily Check-in
+        - Goals & Deadlines
+        - Bucket List
+        - Mind-Map
+        - Notes, Sources & Files
+        - Time Recording
+        - Schedule & Reminders
+        - Reports & Charts
+        - UI / Themes / Mobile UX
+        - Sync / Storage / Accounts
+        - Other
