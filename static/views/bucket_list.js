@@ -7,9 +7,9 @@ import {
   deleteBucketItem,
   fetchBucketList,
   updateBucketItem,
-} from "../api.js";
-import { el } from "../dom.js";
-import { createMindMapEditor } from "../mindmap.js";
+} from "../core/api.js";
+import { el } from "../helpers/dom.js";
+import { createMindMapEditor } from "../helpers/mindmap.js";
 
 function nextMapNodeId(nodes) {
   let max = 0;

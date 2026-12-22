@@ -1,4 +1,4 @@
-"""Time recording and aggregation logic for Delta V2.
+"""Time recording and aggregation logic for Delta.
 
 Tracks time invested per goal/skill on daily, weekly (Mon-Sun ISO week),
 monthly, and overall horizons.
@@ -7,34 +7,16 @@ monthly, and overall horizons.
 from __future__ import annotations
 
 import datetime
-import re
 from typing import Any
 
-from data_store import ensure_schema
-from goals import find_goal
-from validation import today_iso, validate_iso_date
-
-_TIME_ID_RE = re.compile(r"^t(\d+)$")
+from delta.core.data_store import ensure_schema
+from delta.services.goals import find_goal
+from delta.utils.ids import next_prefixed_id
+from delta.utils.validation import today_iso, validate_iso_date
 
 
 def _now_iso() -> str:
     return datetime.datetime.now().replace(microsecond=0).isoformat()
-
-
-def _generate_time_id(time_logs: list[dict[str, Any]]) -> str:
-    highest = 0
-    existing = set()
-    for item in time_logs:
-        tid = item.get("id")
-        if isinstance(tid, str):
-            existing.add(tid)
-            match = _TIME_ID_RE.match(tid)
-            if match:
-                highest = max(highest, int(match.group(1)))
-    num = highest + 1
-    while f"t{num}" in existing:
-        num += 1
-    return f"t{num}"
 
 
 def format_duration(minutes: int) -> str:
@@ -75,7 +57,7 @@ def add_time_log(
     )
 
     entry = {
-        "id": _generate_time_id(data["time_logs"]),
+        "id": next_prefixed_id(data["time_logs"], "t"),
         "goal_id": goal_id,
         "date": resolved_date,
         "duration_minutes": minutes,

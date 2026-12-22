@@ -8,8 +8,8 @@ import {
   resetGoalStart,
   updateGoalDeadline,
   updateGoalStatus,
-} from "../api.js";
-import { capitalize, el, formatDeadline } from "../dom.js";
+} from "../core/api.js";
+import { capitalize, el, formatDeadline } from "../helpers/dom.js";
 
 const STATUS_OPTIONS = ["active", "completed", "paused"];
 const FILTER_OPTIONS = ["all", "active", "completed", "paused"];

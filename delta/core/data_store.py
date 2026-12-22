@@ -1,4 +1,4 @@
-"""Persistence layer for Delta V1/V2.
+"""Persistence layer for Delta.
 
 Handles loading and atomically saving application state to JSON files
 with UTF-8 encoding and 2-space indentation, keeping backward compatibility
@@ -8,12 +8,12 @@ with V1 `delta_data.json` files.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
-DEFAULT_DATA_FILE = Path(__file__).resolve().parent / "delta_data.json"
+from delta.utils.fs import atomic_write_json
+
+DEFAULT_DATA_FILE = Path(__file__).resolve().parent.parent.parent / "delta_data.json"
 
 
 def default_data() -> dict[str, Any]:
@@ -84,26 +84,4 @@ def save_data(data: dict[str, Any], path: str | Path | None = None) -> Path:
     """Atomically write Delta data (UTF-8, 2-space indent)."""
     target = _resolve_path(path)
     _validate_structure(data, target)
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    serialized = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-
-    fd, tmp_name = tempfile.mkstemp(
-        dir=str(target.parent),
-        prefix=f".{target.name}.",
-        suffix=".tmp",
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(serialized)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, target)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-
-    return target
+    return atomic_write_json(target, data)

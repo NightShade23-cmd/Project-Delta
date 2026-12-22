@@ -13,16 +13,16 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from data_store import ensure_schema
-from goals import find_goal
-from mindmap import default_mind_map, normalize_mind_map, sync_root_title
-from validation import today_iso
+from delta.core.data_store import ensure_schema
+from delta.services.goals import find_goal
+from delta.services.mindmap import default_mind_map, normalize_mind_map, sync_root_title
+from delta.utils.fs import safe_resolve_within
+from delta.utils.ids import next_prefixed_id
+from delta.utils.validation import today_iso
 
 VALID_SOURCE_TYPES: tuple[str, ...] = ("article", "video", "book", "course", "other")
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024  # 25 MB safety limit per file
 
-_SOURCE_ID_RE = re.compile(r"^s(\d+)$")
-_SECTION_ID_RE = re.compile(r"^sec(\d+)$")
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 _INLINE_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
@@ -58,7 +58,6 @@ def sanitize_filename(raw_name: str) -> str:
     cleaned = _SAFE_FILENAME_RE.sub("_", base).strip("._")
     if not cleaned:
         return "file"
-    # Preserve extension while capping length
     if len(cleaned) > 120:
         stem = Path(cleaned).stem[:100]
         ext = Path(cleaned).suffix[:16]
@@ -66,23 +65,10 @@ def sanitize_filename(raw_name: str) -> str:
     return cleaned
 
 
-def _next_prefixed_id(items: list[dict[str, Any]], pattern: re.Pattern[str], prefix: str) -> str:
-    highest = 0
-    existing = set()
-    for item in items:
-        raw_id = item.get("id")
-        if isinstance(raw_id, str):
-            existing.add(raw_id)
-            match = pattern.match(raw_id)
-            if match:
-                highest = max(highest, int(match.group(1)))
-    num = highest + 1
-    while f"{prefix}{num}" in existing:
-        num += 1
-    return f"{prefix}{num}"
-
-
-def _collect_sections(sections: list[dict[str, Any]], out: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+def _collect_sections(
+    sections: list[dict[str, Any]],
+    out: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     if out is None:
         out = []
     for sec in sections:
@@ -193,6 +179,17 @@ def _serialize_section_tree(sections: list[dict[str, Any]]) -> list[dict[str, An
     return result
 
 
+def _remove_stored_file(files_dir: Path, stored_name: str | None) -> None:
+    if not isinstance(stored_name, str) or not stored_name:
+        return
+    try:
+        target = safe_resolve_within(files_dir, stored_name)
+        if target.exists():
+            target.unlink()
+    except (ValueError, OSError):
+        pass
+
+
 def get_notes_tree(data: dict[str, Any]) -> list[dict[str, Any]]:
     """Return every goal with its nested sub-section tree for the sidebar."""
     ensure_schema(data)
@@ -200,7 +197,11 @@ def get_notes_tree(data: dict[str, Any]) -> list[dict[str, Any]]:
     for goal in data["goals"]:
         gid = goal["id"]
         raw = data["goal_notes"].get(gid)
-        sections = raw.get("sections", []) if isinstance(raw, dict) and isinstance(raw.get("sections"), list) else []
+        sections = (
+            raw.get("sections", [])
+            if isinstance(raw, dict) and isinstance(raw.get("sections"), list)
+            else []
+        )
 
         def _nav_nodes(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             return [
@@ -296,7 +297,7 @@ def add_goal_section(
     bucket = _ensure_bucket(data, goal_id)
     all_sections = _collect_sections(bucket["sections"])
     new_section: dict[str, Any] = {
-        "id": _next_prefixed_id(all_sections, _SECTION_ID_RE, "sec"),
+        "id": next_prefixed_id(all_sections, "sec"),
         "title": title.strip(),
         "notes": "",
         "sources": [],
@@ -341,15 +342,7 @@ def delete_goal_section(
     if files_dir is not None:
         for desc in _collect_sections([node]):
             for att in desc.get("attachments", []):
-                stored = att.get("stored_name")
-                if isinstance(stored, str) and stored:
-                    target = (files_dir / stored).resolve()
-                    try:
-                        target.relative_to(files_dir.resolve())
-                        if target.exists():
-                            target.unlink()
-                    except (ValueError, OSError):
-                        pass
+                _remove_stored_file(files_dir, att.get("stored_name"))
     parent_list[:] = [s for s in parent_list if s.get("id") != section_id]
 
 
@@ -390,7 +383,7 @@ def add_goal_source(
     bucket = _ensure_bucket(data, goal_id)
     node = _resolve_target_node(bucket, section_id)
     source = {
-        "id": _next_prefixed_id(node["sources"], _SOURCE_ID_RE, "s"),
+        "id": next_prefixed_id(node["sources"], "s"),
         "title": title.strip(),
         "url": clean_url,
         "source_type": clean_type,
@@ -449,8 +442,7 @@ def save_goal_attachment(
     stored_name = f"{attachment_id}_{clean_name}"
 
     files_dir.mkdir(parents=True, exist_ok=True)
-    target = (files_dir / stored_name).resolve()
-    target.relative_to(files_dir.resolve())
+    target = safe_resolve_within(files_dir, stored_name)
     target.write_bytes(bytes(content))
 
     record = {
@@ -500,14 +492,5 @@ def delete_goal_attachment(
     if target_record is None:
         raise KeyError(f"Attachment not found: {attachment_id}")
 
-    stored_name = target_record.get("stored_name", "")
-    if stored_name:
-        file_path = (files_dir / stored_name).resolve()
-        try:
-            file_path.relative_to(files_dir.resolve())
-            if file_path.exists():
-                file_path.unlink()
-        except (ValueError, OSError):
-            pass
-
+    _remove_stored_file(files_dir, target_record.get("stored_name"))
     node["attachments"] = [att for att in node["attachments"] if att.get("id") != attachment_id]

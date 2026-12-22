@@ -2,14 +2,14 @@
  * Weekly & Monthly Progress Reports view with inline SVG charts.
  */
 
-import { fetchMonthlyReport, fetchWeeklyReport, localTodayIso } from "../api.js";
+import { fetchMonthlyReport, fetchWeeklyReport, localTodayIso } from "../core/api.js";
 import {
   renderAttendanceChart,
   renderGoalBarList,
   renderTimeChart,
   renderTrendLineChart,
-} from "../charts.js";
-import { el } from "../dom.js";
+} from "../helpers/charts.js";
+import { el } from "../helpers/dom.js";
 
 export async function renderReportsView(root, { showBanner }) {
   let mode = "weekly";

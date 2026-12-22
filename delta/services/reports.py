@@ -1,4 +1,4 @@
-"""Weekly & monthly progress report builders for Delta V2.
+"""Weekly & monthly progress report builders for Delta.
 
 Produces chart-ready attendance and time-tracking series for inline SVG graphs.
 """
@@ -10,9 +10,9 @@ import datetime
 import re
 from typing import Any
 
-from data_store import ensure_schema
-from time_tracking import format_duration
-from validation import today_iso, validate_iso_date
+from delta.core.data_store import ensure_schema
+from delta.services.time_tracking import format_duration
+from delta.utils.validation import today_iso, validate_iso_date
 
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 

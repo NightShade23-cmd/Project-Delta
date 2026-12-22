@@ -14,7 +14,7 @@ import threading
 import webbrowser
 from pathlib import Path
 
-from server import create_server
+from delta.core.server import create_server
 
 
 def resource_dir() -> Path:

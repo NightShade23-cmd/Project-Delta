@@ -7,8 +7,8 @@ import {
   deleteTimeLog,
   fetchTimeLogs,
   localTodayIso,
-} from "../api.js";
-import { el } from "../dom.js";
+} from "../core/api.js";
+import { el } from "../helpers/dom.js";
 
 const TIMER_KEY = "delta_v2_active_timer";
 

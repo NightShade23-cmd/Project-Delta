@@ -8,8 +8,8 @@ import threading
 import webbrowser
 from pathlib import Path
 
-from data_store import DEFAULT_DATA_FILE
-from server import create_server
+from delta.core.data_store import DEFAULT_DATA_FILE
+from delta.core.server import create_server
 
 
 def _detect_lan_ip() -> str | None:

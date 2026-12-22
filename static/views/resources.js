@@ -15,9 +15,9 @@ import {
   saveGoalMindMap,
   saveGoalNotes,
   uploadGoalAttachment,
-} from "../api.js";
-import { capitalize, el } from "../dom.js";
-import { createMindMapEditor } from "../mindmap.js";
+} from "../core/api.js";
+import { capitalize, el } from "../helpers/dom.js";
+import { createMindMapEditor } from "../helpers/mindmap.js";
 
 const SOURCE_TYPES = ["article", "video", "book", "course", "other"];
 

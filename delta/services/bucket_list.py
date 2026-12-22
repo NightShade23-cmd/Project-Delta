@@ -2,35 +2,17 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
-from data_store import ensure_schema
-from mindmap import (
+from delta.core.data_store import ensure_schema
+from delta.services.mindmap import (
     default_mind_map,
     normalize_mind_map,
     summarize_subdivisions,
     sync_root_title,
 )
-from validation import today_iso
-
-_BUCKET_ID_RE = re.compile(r"^b(\d+)$")
-
-
-def _generate_bucket_id(items: list[dict[str, Any]]) -> str:
-    highest = 0
-    existing = set()
-    for item in items:
-        bid = item.get("id")
-        if isinstance(bid, str):
-            existing.add(bid)
-            match = _BUCKET_ID_RE.match(bid)
-            if match:
-                highest = max(highest, int(match.group(1)))
-    num = highest + 1
-    while f"b{num}" in existing:
-        num += 1
-    return f"b{num}"
+from delta.utils.ids import next_prefixed_id
+from delta.utils.validation import today_iso
 
 
 def _find_item(data: dict[str, Any], item_id: str) -> dict[str, Any]:
@@ -99,7 +81,7 @@ def add_bucket_item(
     )
 
     item: dict[str, Any] = {
-        "id": _generate_bucket_id(data["bucket_list"]),
+        "id": next_prefixed_id(data["bucket_list"], "b"),
         "title": clean_title,
         "category": clean_category,
         "done": False,

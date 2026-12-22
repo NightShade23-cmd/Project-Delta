@@ -2,8 +2,8 @@
  * Today (Daily Check-in) view.
  */
 
-import { fetchToday, saveTodayLog } from "../api.js";
-import { el, formatDeadline } from "../dom.js";
+import { fetchToday, saveTodayLog } from "../core/api.js";
+import { el, formatDeadline } from "../helpers/dom.js";
 
 export async function renderTodayView(root, { showBanner, navigateTo }) {
   root.replaceChildren(el("div", { className: "card", textContent: "Loading today's check-in..." }));
