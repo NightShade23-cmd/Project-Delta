@@ -8,8 +8,8 @@ import {
   loginAccount,
   registerAccount,
   setServerBaseUrl,
-} from "../api.js";
-import { el } from "../dom.js";
+} from "../core/api.js";
+import { el } from "../helpers/dom.js";
 
 export function renderAuthView(root, { hasUsers, hasLegacyData, isOffline, onAuthenticated, showBanner }) {
   let mode = hasUsers ? "login" : "register";

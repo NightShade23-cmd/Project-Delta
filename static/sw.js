@@ -2,21 +2,21 @@
  * Service Worker for Delta PWA (shell v8).
  */
 
-const CACHE_NAME = "delta-shell-v16";
+const CACHE_NAME = "delta-shell-v17";
 const APP_SHELL = [
   "/",
   "/index.html",
   "/styles.css",
-  "/app.js",
-  "/api.js",
-  "/offline_store.js",
-  "/dom.js",
-  "/doodles.js",
-  "/icons.js",
-  "/mindmap.js",
-  "/preferences.js",
-  "/charts.js",
-  "/reminders.js",
+  "/core/app.js",
+  "/core/api.js",
+  "/core/offline_store.js",
+  "/core/preferences.js",
+  "/core/reminders.js",
+  "/helpers/dom.js",
+  "/helpers/doodles.js",
+  "/helpers/icons.js",
+  "/helpers/mindmap.js",
+  "/helpers/charts.js",
   "/views/auth.js",
   "/views/today.js",
   "/views/goals.js",

@@ -15,9 +15,9 @@ import {
   subscribeSyncStatus,
   syncNow,
 } from "./api.js";
-import { el } from "./dom.js";
-import { startDoodleBackground } from "./doodles.js";
-import { iconEl } from "./icons.js";
+import { el } from "../helpers/dom.js";
+import { startDoodleBackground } from "../helpers/doodles.js";
+import { iconEl } from "../helpers/icons.js";
 import {
   ALL_SECTIONS,
   loadPreferences,
@@ -26,16 +26,16 @@ import {
   updatePreferences,
 } from "./preferences.js";
 import { startReminderEngine, stopReminderEngine } from "./reminders.js";
-import { renderAuthView } from "./views/auth.js";
-import { renderBucketListView } from "./views/bucket_list.js";
-import { renderGoalsView } from "./views/goals.js";
-import { renderHistoryView } from "./views/history.js";
-import { renderReportsView } from "./views/reports.js";
-import { renderResourcesView } from "./views/resources.js";
-import { renderScheduleView } from "./views/schedule.js";
-import { renderSettingsView } from "./views/settings.js";
-import { renderTimeView } from "./views/time.js";
-import { renderTodayView } from "./views/today.js";
+import { renderAuthView } from "../views/auth.js";
+import { renderBucketListView } from "../views/bucket_list.js";
+import { renderGoalsView } from "../views/goals.js";
+import { renderHistoryView } from "../views/history.js";
+import { renderReportsView } from "../views/reports.js";
+import { renderResourcesView } from "../views/resources.js";
+import { renderScheduleView } from "../views/schedule.js";
+import { renderSettingsView } from "../views/settings.js";
+import { renderTimeView } from "../views/time.js";
+import { renderTodayView } from "../views/today.js";
 
 const layoutEl = document.getElementById("layout");
 const sidebarEl = document.getElementById("sidebar");

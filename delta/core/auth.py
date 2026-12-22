@@ -1,4 +1,4 @@
-"""Local multi-user account management and session authentication for Delta V2.
+"""Local multi-user account management and session authentication for Delta.
 
 Uses Python standard library only (`hashlib.pbkdf2_hmac`, `hmac`, `secrets`)
 and stores accounts/sessions in `delta_users.json` alongside per-user data
@@ -11,14 +11,13 @@ import datetime
 import hashlib
 import hmac
 import json
-import os
 import re
 import secrets
-import tempfile
 from pathlib import Path
 from typing import Any
 
-from data_store import ensure_schema, load_data, save_data
+from delta.core.data_store import ensure_schema, load_data, save_data
+from delta.utils.fs import atomic_write_json
 
 _USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
 _PBKDF2_ITERATIONS = 200_000
@@ -70,28 +69,6 @@ def _public_user(user: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-    fd, tmp_name = tempfile.mkstemp(
-        dir=str(path.parent),
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(serialized)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-
-
 class AuthStore:
     """Manages local Delta accounts, sessions, and per-user data file paths."""
 
@@ -107,7 +84,7 @@ class AuthStore:
     def _load_registry(self) -> dict[str, Any]:
         if not self.users_file.exists():
             initial = {"users": [], "sessions": {}}
-            _atomic_write_json(self.users_file, initial)
+            atomic_write_json(self.users_file, initial)
             return initial
         try:
             parsed = json.loads(self.users_file.read_text(encoding="utf-8"))
@@ -122,7 +99,7 @@ class AuthStore:
         return parsed
 
     def _save_registry(self, registry: dict[str, Any]) -> None:
-        _atomic_write_json(self.users_file, registry)
+        atomic_write_json(self.users_file, registry)
 
     def has_users(self) -> bool:
         return len(self._load_registry()["users"]) > 0

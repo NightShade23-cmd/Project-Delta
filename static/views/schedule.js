@@ -8,9 +8,9 @@ import {
   downloadSchedulesIcs,
   fetchSchedules,
   updateSchedule,
-} from "../api.js";
-import { capitalize, el } from "../dom.js";
-import { refreshReminderSchedules, requestNotificationPermission } from "../reminders.js";
+} from "../core/api.js";
+import { capitalize, el } from "../helpers/dom.js";
+import { refreshReminderSchedules, requestNotificationPermission } from "../core/reminders.js";
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 

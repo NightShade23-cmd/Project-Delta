@@ -2,7 +2,7 @@
  * Appearance & Layout Settings view — themes, fonts, card style, mode & minimalism.
  */
 
-import { el } from "../dom.js";
+import { el } from "../helpers/dom.js";
 import {
   ALL_SECTIONS,
   CARD_STYLES,
@@ -13,7 +13,7 @@ import {
   resetPreferences,
   resolveEffectiveMode,
   updatePreferences,
-} from "../preferences.js";
+} from "../core/preferences.js";
 
 export function renderSettingsView(root, { showBanner }) {
   const render = () => {

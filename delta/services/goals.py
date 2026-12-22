@@ -1,18 +1,13 @@
-"""Goal management logic for Delta V1.
-
-Pure operations over the loaded `data` dictionary so V2 features
-(extra fields, streaks, analytics) can build cleanly on top of this module.
-"""
+"""Goal management logic for Delta."""
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
-from validation import normalize_optional_date, today_iso, validate_iso_date
+from delta.utils.ids import next_prefixed_id
+from delta.utils.validation import normalize_optional_date, today_iso, validate_iso_date
 
 VALID_STATUSES: tuple[str, ...] = ("active", "completed", "paused")
-_SEQUENTIAL_ID_RE = re.compile(r"^g(\d+)$")
 
 
 def validate_status(status: str) -> str:
@@ -28,20 +23,7 @@ def validate_status(status: str) -> str:
 
 def generate_goal_id(goals: list[dict[str, Any]]) -> str:
     """Generate the next sequential goal identifier (g1, g2, g3, ...)."""
-    highest = 0
-    existing_ids = set()
-    for goal in goals:
-        goal_id = goal.get("id")
-        if isinstance(goal_id, str):
-            existing_ids.add(goal_id)
-            match = _SEQUENTIAL_ID_RE.match(goal_id)
-            if match:
-                highest = max(highest, int(match.group(1)))
-
-    candidate_num = highest + 1
-    while f"g{candidate_num}" in existing_ids:
-        candidate_num += 1
-    return f"g{candidate_num}"
+    return next_prefixed_id(goals, "g")
 
 
 def list_goals(data: dict[str, Any], status: str | None = None) -> list[dict[str, Any]]:

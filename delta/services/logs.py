@@ -1,15 +1,11 @@
-"""Daily check-in and history log logic for Delta V1.
-
-Pure operations over the loaded `data` dictionary. Enforces unique dates
-in `daily_logs` and resolves attendance goal IDs back to goal titles.
-"""
+"""Daily check-in and history log logic for Delta."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from goals import get_active_goals
-from validation import today_iso, validate_iso_date
+from delta.services.goals import get_active_goals
+from delta.utils.validation import today_iso, validate_iso_date
 
 VALID_ATTENDANCE: tuple[str, ...] = ("present", "missed")
 
@@ -52,15 +48,7 @@ def upsert_daily_log(
     notes: str = "",
     log_date: str | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    """Create a daily log for `log_date` or update the existing record in-place.
-
-    Attendance entries are accepted only for currently active goals. If updating
-    an existing log that already recorded attendance for a goal that has since
-    been paused or completed, that historical key is preserved.
-
-    Returns `(log_entry, created)` where `created` is True for a new record and
-    False when an existing record for the date was overwritten in-place.
-    """
+    """Create a daily log for `log_date` or update the existing record in-place."""
     resolved_date = today_iso() if log_date is None else validate_iso_date(log_date, "date")
     submitted_attendance = {} if attendance is None else attendance
     if not isinstance(submitted_attendance, dict):
@@ -91,8 +79,6 @@ def upsert_daily_log(
 
     existing = get_log_by_date(data, resolved_date)
     if existing is not None:
-        # Preserve any earlier records for goals that are no longer active,
-        # while overwriting every currently active goal's attendance in-place.
         merged_attendance = {
             gid: status
             for gid, status in existing.get("attendance", {}).items()

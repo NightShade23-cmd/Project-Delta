@@ -15,11 +15,16 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from auth import AuthStore
-from bucket_list import add_bucket_item, delete_bucket_item, list_bucket_items, update_bucket_item
-from data_store import load_data, save_data
-from mindmap import normalize_mind_map
-from goals import (
+from delta.core.auth import AuthStore
+from delta.core.data_store import load_data, save_data
+from delta.core.server import create_server
+from delta.services.bucket_list import (
+    add_bucket_item,
+    delete_bucket_item,
+    list_bucket_items,
+    update_bucket_item,
+)
+from delta.services.goals import (
     add_goal,
     get_active_goals,
     list_goals,
@@ -27,9 +32,10 @@ from goals import (
     update_goal_deadline,
     update_goal_status,
 )
-from logs import get_history_logs, upsert_daily_log
-from reports import build_monthly_report, build_weekly_report
-from resources import (
+from delta.services.logs import get_history_logs, upsert_daily_log
+from delta.services.mindmap import normalize_mind_map
+from delta.services.reports import build_monthly_report, build_weekly_report
+from delta.services.resources import (
     add_goal_section,
     add_goal_source,
     classify_attachment,
@@ -44,16 +50,20 @@ from resources import (
     update_goal_mind_map,
     update_goal_notes,
 )
-from schedules import (
+from delta.services.schedules import (
     add_schedule,
     delete_schedule,
     export_schedules_ics,
     list_schedules,
     update_schedule,
 )
-from server import create_server
-from sync import apply_operations
-from time_tracking import add_time_log, delete_time_log, get_time_summary, list_time_logs
+from delta.services.sync import apply_operations
+from delta.services.time_tracking import (
+    add_time_log,
+    delete_time_log,
+    get_time_summary,
+    list_time_logs,
+)
 
 
 class TestDataStore(unittest.TestCase):

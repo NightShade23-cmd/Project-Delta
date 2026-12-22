@@ -1,4 +1,4 @@
-"""Daily schedule & reminder management for Delta V2.
+"""Daily schedule & reminder management for Delta.
 
 Includes RFC 5545 `.ics` calendar export with weekly recurrence and VALARM
 triggers so users can import reminders straight into phone/PC calendar apps.
@@ -10,8 +10,9 @@ import datetime
 import re
 from typing import Any
 
-from data_store import ensure_schema
-from goals import find_goal
+from delta.core.data_store import ensure_schema
+from delta.services.goals import find_goal
+from delta.utils.ids import next_prefixed_id
 
 VALID_DAYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _ICS_DAY_MAP = {
@@ -24,23 +25,6 @@ _ICS_DAY_MAP = {
     "sun": "SU",
 }
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
-_SCH_ID_RE = re.compile(r"^sch(\d+)$")
-
-
-def _generate_schedule_id(schedules: list[dict[str, Any]]) -> str:
-    highest = 0
-    existing = set()
-    for item in schedules:
-        sid = item.get("id")
-        if isinstance(sid, str):
-            existing.add(sid)
-            match = _SCH_ID_RE.match(sid)
-            if match:
-                highest = max(highest, int(match.group(1)))
-    num = highest + 1
-    while f"sch{num}" in existing:
-        num += 1
-    return f"sch{num}"
 
 
 def validate_time_hhmm(value: str) -> str:
@@ -115,7 +99,7 @@ def add_schedule(
         find_goal(data, clean_goal_id)
 
     item = {
-        "id": _generate_schedule_id(data["schedules"]),
+        "id": next_prefixed_id(data["schedules"], "sch"),
         "title": title.strip(),
         "goal_id": clean_goal_id,
         "time": clean_time,

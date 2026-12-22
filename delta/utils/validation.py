@@ -1,4 +1,4 @@
-"""Shared date validation helpers for Delta V1."""
+"""Shared date validation helpers for Delta."""
 
 from __future__ import annotations
 

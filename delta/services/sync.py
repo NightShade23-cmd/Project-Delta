@@ -1,4 +1,4 @@
-"""Offline sync replay logic for Delta V1/V2.
+"""Offline sync replay logic for Delta.
 
 Allows an offline client (e.g., phone PWA or Capacitor APK away from Wi-Fi) to
 queue local mutations and replay them cleanly onto the user's JSON data file
@@ -9,23 +9,23 @@ from __future__ import annotations
 
 from typing import Any
 
-from bucket_list import add_bucket_item, delete_bucket_item, update_bucket_item
-from goals import (
+from delta.services.bucket_list import add_bucket_item, delete_bucket_item, update_bucket_item
+from delta.services.goals import (
     add_goal,
     reset_goal_start_date,
     update_goal_deadline,
     update_goal_status,
 )
-from logs import get_log_by_date, validate_attendance_value
-from resources import (
+from delta.services.logs import get_log_by_date, validate_attendance_value
+from delta.services.resources import (
     add_goal_source,
     delete_goal_source,
     update_goal_mind_map,
     update_goal_notes,
 )
-from schedules import add_schedule, delete_schedule, update_schedule
-from time_tracking import add_time_log, delete_time_log
-from validation import today_iso, validate_iso_date
+from delta.services.schedules import add_schedule, delete_schedule, update_schedule
+from delta.services.time_tracking import add_time_log, delete_time_log
+from delta.utils.validation import today_iso, validate_iso_date
 
 
 def _resolve_id(raw_id: Any, id_map: dict[str, str]) -> str:

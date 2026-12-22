@@ -1,6 +1,6 @@
-"""Local HTTP server wiring Delta's domain modules and accounts to the UI.
+"""Local HTTP server wiring Delta's domain services and accounts to the UI.
 
-Uses only the Python standard library so V2 stays local-first and lightweight.
+Uses only the Python standard library so Delta stays local-first and lightweight.
 """
 
 from __future__ import annotations
@@ -16,15 +16,15 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
-from auth import AuthStore
-from bucket_list import (
+from delta.core.auth import AuthStore
+from delta.core.data_store import DEFAULT_DATA_FILE, load_data, save_data
+from delta.services.bucket_list import (
     add_bucket_item,
     delete_bucket_item,
     list_bucket_items,
     update_bucket_item,
 )
-from data_store import DEFAULT_DATA_FILE, load_data, save_data
-from goals import (
+from delta.services.goals import (
     add_goal,
     get_active_goals,
     list_goals,
@@ -32,9 +32,9 @@ from goals import (
     update_goal_deadline,
     update_goal_status,
 )
-from logs import get_history_logs, get_log_by_date, upsert_daily_log
-from reports import build_monthly_report, build_weekly_report
-from resources import (
+from delta.services.logs import get_history_logs, get_log_by_date, upsert_daily_log
+from delta.services.reports import build_monthly_report, build_weekly_report
+from delta.services.resources import (
     MAX_ATTACHMENT_BYTES,
     add_goal_section,
     add_goal_source,
@@ -50,18 +50,24 @@ from resources import (
     update_goal_mind_map,
     update_goal_notes,
 )
-from schedules import (
+from delta.services.schedules import (
     add_schedule,
     delete_schedule,
     export_schedules_ics,
     list_schedules,
     update_schedule,
 )
-from sync import apply_operations
-from time_tracking import add_time_log, delete_time_log, get_time_summary, list_time_logs
-from validation import today_iso
+from delta.services.sync import apply_operations
+from delta.services.time_tracking import (
+    add_time_log,
+    delete_time_log,
+    get_time_summary,
+    list_time_logs,
+)
+from delta.utils.fs import safe_resolve_within
+from delta.utils.validation import today_iso
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
 SESSION_COOKIE_NAME = "delta_session"
 
 _GOAL_STATUS_RE = re.compile(r"^/api/goals/([^/]+)/status$")
@@ -236,9 +242,8 @@ class DeltaRequestHandler(BaseHTTPRequestHandler):
 
     def _serve_static(self, route_path: str) -> None:
         rel_path = "index.html" if route_path in ("", "/") else route_path.lstrip("/")
-        candidate = (self.server.static_dir / rel_path).resolve()
         try:
-            candidate.relative_to(self.server.static_dir)
+            candidate = safe_resolve_within(self.server.static_dir, rel_path)
         except ValueError:
             self._send_error_json("Forbidden path.", HTTPStatus.FORBIDDEN)
             return
@@ -350,9 +355,8 @@ class DeltaRequestHandler(BaseHTTPRequestHandler):
                     attachment_id = unquote(file_match.group(1))
                     att = find_attachment(data, attachment_id)
                     files_dir = self.server.auth_store.get_user_files_dir(user["id"])
-                    file_path = (files_dir / att["stored_name"]).resolve()
                     try:
-                        file_path.relative_to(files_dir.resolve())
+                        file_path = safe_resolve_within(files_dir, att["stored_name"])
                     except ValueError:
                         self._send_error_json("Forbidden path.", HTTPStatus.FORBIDDEN)
                         return

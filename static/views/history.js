@@ -2,8 +2,8 @@
  * History / Log view.
  */
 
-import { exportSnapshotJson, fetchHistory } from "../api.js";
-import { el } from "../dom.js";
+import { exportSnapshotJson, fetchHistory } from "../core/api.js";
+import { el } from "../helpers/dom.js";
 
 function buildReflectionBox(label, text) {
   const hasText = Boolean(text && text.trim());

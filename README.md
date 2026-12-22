@@ -89,15 +89,13 @@ python -m venv .venv
 
 | Path | Responsibility |
 | --- | --- |
-| `data_store.py` | Atomic UTF-8 JSON persistence (`load_data` / `save_data`) with backward-compatible schema migration |
-| `auth.py` | Local user accounts, salted `PBKDF2-SHA256` hashing, sessions & per-user isolation |
-| `goals.py` / `logs.py` | Core goal management, daily check-in upsert & history resolution |
-| `bucket_list.py` / `mindmap.py` | Bucket List CRUD & shared mind-map validation/normalization |
-| `resources.py` | Nested notes sub-sections, learning sources & file attachments |
-| `schedules.py` / `time_tracking.py` / `reports.py` | Reminders + `.ics` export, time aggregation & weekly/monthly report builders |
-| `sync.py` / `server.py` | Offline outbox replay & thread-safe stdlib HTTP API with CORS |
+| `delta/core/data_store.py` | Atomic UTF-8 JSON persistence (`load_data` / `save_data`) with backward-compatible schema migration |
+| `delta/core/auth.py` | Local user accounts, salted `PBKDF2-SHA256` hashing, sessions & per-user isolation |
+| `delta/core/server.py` | Thread-safe stdlib HTTP API with CORS & static asset serving |
+| `delta/utils/` | Shared date validation (`validation.py`), atomic JSON/safe path helpers (`fs.py`), and ID generation (`ids.py`) |
+| `delta/services/` | Domain services: goals, logs, bucket list, mind-map, resources, schedules, time tracking, reports & sync |
 | `desktop_app.py` / `main.py` | Windows WebView2 desktop shell & CLI/LAN server entrypoint |
-| `static/` | Modular zero-build ES-module UI, SVG charts, interactive mind-map, doodles, themes & PWA |
+| `static/` | Modular zero-build ES-module UI (`core/`, `helpers/`, `views/`), SVG charts, interactive mind-map, doodles, themes & PWA |
 | `mobile/` | Capacitor Android wrapper reusing `static/` |
 | `tests/test_delta.py` | Unit & end-to-end test suite |
 

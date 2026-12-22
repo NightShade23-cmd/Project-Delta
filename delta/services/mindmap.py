@@ -1,8 +1,4 @@
-"""Shared interactive mind-map schema & validation helpers for Delta.
-
-Used by both Bucket List items (sub-divisions + approach planning) and
-Goal Notes / sub-sections (next-day & journey planning).
-"""
+"""Shared interactive mind-map schema & validation helpers for Delta."""
 
 from __future__ import annotations
 
@@ -113,7 +109,6 @@ def normalize_mind_map(raw: Any, root_title: str = "Plan") -> dict[str, Any]:
     if not nodes:
         return default_mind_map(root_title)
 
-    # Guarantee exactly one root node and clean up invalid/cyclic parent links.
     roots = [n for n in nodes if n["parent_id"] is None or n["parent_id"] not in seen_ids]
     root = roots[0] if roots else nodes[0]
     root["parent_id"] = None
