@@ -7,6 +7,7 @@ a native WebView2 desktop window (no browser bar, no console window).
 from __future__ import annotations
 
 import argparse
+import ctypes
 import os
 import sys
 import threading
@@ -90,10 +91,19 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "Delta.ProgressTracker.V2"
+            )
+        except Exception:
+            pass
+
     args = parse_args()
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     data_path = args.data_file or resolve_default_data_file()
     static_dir = resource_dir()
+    icon_path = static_dir / "icons" / "delta.ico"
 
     server = _bind_server(host, args.port, data_path, static_dir)
     actual_port = server.server_address[1]
@@ -118,7 +128,10 @@ def main() -> None:
             min_size=(380, 560),
             text_select=True,
         )
-        webview.start(private_mode=False)
+        start_kwargs = {"private_mode": False}
+        if icon_path.exists():
+            start_kwargs["icon"] = str(icon_path)
+        webview.start(**start_kwargs)
     finally:
         server.shutdown()
         server.server_close()

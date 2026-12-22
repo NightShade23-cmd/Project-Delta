@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from data_store import ensure_schema
 from goals import find_goal
+from mindmap import default_mind_map, normalize_mind_map, sync_root_title
 from validation import today_iso
 
 VALID_SOURCE_TYPES: tuple[str, ...] = ("article", "video", "book", "course", "other")
@@ -243,6 +244,7 @@ def get_goal_resources(
             "notes": "",
             "sources": [],
             "attachments": [],
+            "mind_map": default_mind_map(goal["title"]),
             "sections": [],
         }
 
@@ -250,6 +252,8 @@ def get_goal_resources(
     node = _resolve_target_node(bucket, section_id)
     active_sid = node["id"] if section_id and str(section_id).strip() else None
     active_title = node["title"] if active_sid else None
+    node_root_title = active_title or goal["title"]
+    node_map = normalize_mind_map(node.get("mind_map"), node_root_title)
 
     return {
         "goal": goal,
@@ -258,8 +262,25 @@ def get_goal_resources(
         "notes": node.get("notes", ""),
         "sources": list(node.get("sources", [])),
         "attachments": list(node.get("attachments", [])),
+        "mind_map": node_map,
         "sections": _serialize_section_tree(bucket["sections"]),
     }
+
+
+def update_goal_mind_map(
+    data: dict[str, Any],
+    goal_id: str,
+    mind_map: dict[str, Any],
+    *,
+    section_id: str | None = None,
+) -> dict[str, Any]:
+    """Save the interactive mind-map for a goal or one of its sub-sections."""
+    bucket = _ensure_bucket(data, goal_id)
+    goal = find_goal(data, goal_id)
+    node = _resolve_target_node(bucket, section_id)
+    root_title = node["title"] if section_id and str(section_id).strip() else goal["title"]
+    node["mind_map"] = normalize_mind_map(mind_map, root_title)
+    return get_goal_resources(data, goal_id, section_id=section_id)
 
 
 def add_goal_section(
@@ -302,6 +323,8 @@ def rename_goal_section(
     bucket = _ensure_bucket(data, goal_id)
     node, _ = _find_section_and_parent(bucket["sections"], section_id)
     node["title"] = title.strip()
+    if isinstance(node.get("mind_map"), dict):
+        node["mind_map"] = sync_root_title(node["mind_map"], node["title"])
     return node
 
 

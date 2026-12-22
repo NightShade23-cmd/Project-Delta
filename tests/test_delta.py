@@ -16,7 +16,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from auth import AuthStore
+from bucket_list import add_bucket_item, delete_bucket_item, list_bucket_items, update_bucket_item
 from data_store import load_data, save_data
+from mindmap import normalize_mind_map
 from goals import (
     add_goal,
     get_active_goals,
@@ -39,6 +41,7 @@ from resources import (
     get_notes_tree,
     rename_goal_section,
     save_goal_attachment,
+    update_goal_mind_map,
     update_goal_notes,
 )
 from schedules import (
@@ -105,6 +108,7 @@ class TestDataStore(unittest.TestCase):
                 "goal_notes": {},
                 "schedules": [],
                 "time_logs": [],
+                "bucket_list": [],
             }
             save_data(sample, data_file)
             self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
@@ -576,6 +580,74 @@ class TestServerEndToEnd(unittest.TestCase):
         with self._opener.open(preflight_att, timeout=5) as resp:
             self.assertEqual(resp.status, 204)
             self.assertIn("X-Filename", resp.headers.get("Access-Control-Allow-Headers", ""))
+
+        # Bucket list CRUD + mind-map sync + goal notes mind-map
+        status, b_resp = self._request(
+            "POST",
+            "/api/bucket-list",
+            {"title": "Visit Kyoto", "category": "Travel"},
+        )
+        self.assertEqual(status, 201)
+        bid = b_resp["item"]["id"]
+
+        b_map = {
+            "nodes": [
+                {"id": "n1", "parent_id": None, "title": "Visit Kyoto", "done": False, "color": "accent", "x": 0, "y": 0},
+                {"id": "n2", "parent_id": "n1", "title": "Book flights", "done": True, "color": "emerald", "x": 210, "y": 0},
+                {"id": "n3", "parent_id": "n1", "title": "Plan shrines", "done": False, "color": "gold", "x": -210, "y": 0},
+            ]
+        }
+        status, b_upd = self._request("PATCH", f"/api/bucket-list/{bid}", {"mind_map": b_map})
+        self.assertEqual(status, 200)
+        self.assertEqual(b_upd["item"]["sub_done_count"], 1)
+        self.assertEqual(b_upd["item"]["sub_total_count"], 2)
+
+        status, b_list = self._request("GET", "/api/bucket-list?status=todo")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(b_list["items"]), 1)
+
+        status, _ = self._request("DELETE", f"/api/bucket-list/{bid}")
+        self.assertEqual(status, 200)
+
+        status, gm_resp = self._request(
+            "PUT",
+            f"/api/goals/{gid}/mindmap?section_id={sec_id}",
+            {"mind_map": b_map},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(gm_resp["mind_map"]["nodes"]), 3)
+
+
+class TestBucketListAndMindMap(unittest.TestCase):
+    def test_mind_map_fixes_cycles_and_bucket_list_syncs_root_title(self) -> None:
+        cycled = {
+            "nodes": [
+                {"id": "n1", "parent_id": None, "title": "Root", "x": 0, "y": 0},
+                {"id": "n2", "parent_id": "n3", "title": "A", "x": 100, "y": 0},
+                {"id": "n3", "parent_id": "n2", "title": "B", "x": -100, "y": 0},
+            ]
+        }
+        normalized = normalize_mind_map(cycled, "Fallback")
+        parents = {n["id"]: n["parent_id"] for n in normalized["nodes"]}
+        self.assertIsNone(parents["n1"])
+        # Cycle must be broken safely by attaching to root
+        self.assertTrue(parents["n2"] == "n1" or parents["n3"] == "n1")
+
+        data = {"goals": [], "daily_logs": []}
+        item = add_bucket_item(data, title="Run Marathon", category="Health", today="2026-12-22")
+        self.assertEqual(item["id"], "b1")
+        updated = update_bucket_item(data, "b1", {"title": "Run Full Marathon", "done": True})
+        self.assertEqual(updated["mind_map"]["nodes"][0]["title"], "Run Full Marathon")
+        self.assertEqual(len(list_bucket_items(data, status="done")), 1)
+        self.assertEqual(len(list_bucket_items(data, status="todo")), 0)
+
+        # Notes mind-map helper
+        add_goal(data, title="Python", today="2026-12-22")
+        res = update_goal_mind_map(data, "g1", normalized)
+        self.assertEqual(len(res["mind_map"]["nodes"]), 3)
+
+        delete_bucket_item(data, "b1")
+        self.assertEqual(list_bucket_items(data), [])
 
 
 if __name__ == "__main__":

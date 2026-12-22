@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from bucket_list import add_bucket_item, delete_bucket_item, update_bucket_item
 from goals import (
     add_goal,
     reset_goal_start_date,
@@ -16,7 +17,12 @@ from goals import (
     update_goal_status,
 )
 from logs import get_log_by_date, validate_attendance_value
-from resources import add_goal_source, delete_goal_source, update_goal_notes
+from resources import (
+    add_goal_source,
+    delete_goal_source,
+    update_goal_mind_map,
+    update_goal_notes,
+)
 from schedules import add_schedule, delete_schedule, update_schedule
 from time_tracking import add_time_log, delete_time_log
 from validation import today_iso, validate_iso_date
@@ -197,6 +203,35 @@ def apply_operations(
 
         elif op_type == "delete_time_log":
             delete_time_log(data, payload.get("time_log_id", ""))
+
+        elif op_type == "update_goal_mind_map":
+            goal_id = _resolve_id(payload.get("goal_id"), id_map)
+            update_goal_mind_map(
+                data,
+                goal_id,
+                payload.get("mind_map", {}),
+                section_id=payload.get("section_id"),
+            )
+
+        elif op_type == "add_bucket_item":
+            add_bucket_item(
+                data,
+                title=payload.get("title", ""),
+                category=payload.get("category", ""),
+                note=payload.get("note", ""),
+                mind_map=payload.get("mind_map"),
+                today=payload.get("created_at") or fallback_today,
+            )
+
+        elif op_type == "update_bucket_item":
+            update_bucket_item(
+                data,
+                payload.get("item_id", ""),
+                payload.get("updates") or {},
+            )
+
+        elif op_type == "delete_bucket_item":
+            delete_bucket_item(data, payload.get("item_id", ""))
 
         else:
             raise ValueError(f"Unsupported sync operation type: {op_type}")

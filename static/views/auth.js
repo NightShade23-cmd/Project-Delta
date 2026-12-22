@@ -2,10 +2,16 @@
  * Local Account Sign In / Create Account view for Delta V2.
  */
 
-import { loginAccount, registerAccount } from "../api.js";
+import {
+  enterOfflineMode,
+  getServerBaseUrl,
+  loginAccount,
+  registerAccount,
+  setServerBaseUrl,
+} from "../api.js";
 import { el } from "../dom.js";
 
-export function renderAuthView(root, { hasUsers, hasLegacyData, onAuthenticated, showBanner }) {
+export function renderAuthView(root, { hasUsers, hasLegacyData, isOffline, onAuthenticated, showBanner }) {
   let mode = hasUsers ? "login" : "register";
 
   const renderForm = () => {
@@ -129,6 +135,54 @@ export function renderAuthView(root, { hasUsers, hasLegacyData, onAuthenticated,
           onClick: () => {
             mode = isRegister ? "login" : "register";
             renderForm();
+          },
+        }),
+      ]),
+      el("div", { className: "auth-offline-box" }, [
+        isOffline
+          ? el("p", {
+              className: "section-meta hint-text",
+              style: "margin: 0 0 8px;",
+              textContent: "No PC server connected. You can use Delta offline right on this device (goals, check-ins, bucket list, mind-maps, notes, time, schedule & reports).",
+            })
+          : null,
+        el("button", {
+          type: "button",
+          className: "btn",
+          style: "width: 100%;",
+          textContent: "Continue Offline (This Device)",
+          onClick: async () => {
+            const localUser = enterOfflineMode();
+            showBanner("Using Delta offline on this device. All data is saved locally.", "info");
+            await onAuthenticated(localUser);
+          },
+        }),
+        el("button", {
+          type: "button",
+          className: "btn btn-sm",
+          style: "width: 100%; margin-top: 8px;",
+          textContent: getServerBaseUrl()
+            ? `PC Server: ${getServerBaseUrl()}`
+            : "Connect to PC Server (Optional)",
+          onClick: () => {
+            const current = getServerBaseUrl();
+            const entered = window.prompt(
+              "Enter your PC's Delta URL (started with --lan), or leave blank for offline-only:",
+              current || "http://192.168.1."
+            );
+            if (entered === null) return;
+            try {
+              setServerBaseUrl(entered);
+              showBanner(
+                entered.trim()
+                  ? `PC Server set to ${entered.trim()}. You can now Sign In or Create Account.`
+                  : "Cleared PC Server URL (offline mode).",
+                "success"
+              );
+              renderForm();
+            } catch (err) {
+              showBanner(err.message, "error");
+            }
           },
         }),
       ]),

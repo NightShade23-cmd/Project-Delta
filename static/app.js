@@ -26,6 +26,7 @@ import {
 } from "./preferences.js";
 import { startReminderEngine, stopReminderEngine } from "./reminders.js";
 import { renderAuthView } from "./views/auth.js";
+import { renderBucketListView } from "./views/bucket_list.js";
 import { renderGoalsView } from "./views/goals.js";
 import { renderHistoryView } from "./views/history.js";
 import { renderReportsView } from "./views/reports.js";
@@ -67,6 +68,7 @@ const expandedSections = new Set();
 const VIEWS = {
   today: { title: "Today", render: renderTodayView },
   goals: { title: "Goals & Deadlines", render: renderGoalsView },
+  bucket: { title: "Bucket List", render: renderBucketListView },
   resources: { title: "Notes & Files", render: renderResourcesView },
   time: { title: "Time Recording", render: renderTimeView },
   schedule: { title: "Schedule & Reminders", render: renderScheduleView },
@@ -522,6 +524,7 @@ async function boot({ preserveBanner = false } = {}) {
   renderAuthView(viewRoot, {
     hasUsers: status.has_users,
     hasLegacyData: status.has_legacy_data,
+    isOffline: status.offline,
     showBanner,
     onAuthenticated: async (user) => {
       await enterApp(user, { preserveBanner: true });

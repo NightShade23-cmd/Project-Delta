@@ -89,6 +89,7 @@ function emptySnapshot() {
     goal_notes: {},
     schedules: [],
     time_logs: [],
+    bucket_list: [],
   };
 }
 
@@ -101,6 +102,7 @@ function loadSnapshot() {
       goal_notes: raw.goal_notes && typeof raw.goal_notes === "object" ? raw.goal_notes : {},
       schedules: Array.isArray(raw.schedules) ? raw.schedules : [],
       time_logs: Array.isArray(raw.time_logs) ? raw.time_logs : [],
+      bucket_list: Array.isArray(raw.bucket_list) ? raw.bucket_list : [],
     };
   }
   return emptySnapshot();
@@ -113,6 +115,7 @@ function saveSnapshot(data) {
     goal_notes: data.goal_notes && typeof data.goal_notes === "object" ? data.goal_notes : {},
     schedules: Array.isArray(data.schedules) ? data.schedules : [],
     time_logs: Array.isArray(data.time_logs) ? data.time_logs : [],
+    bucket_list: Array.isArray(data.bucket_list) ? data.bucket_list : [],
   });
 }
 
@@ -191,6 +194,9 @@ function apiUrl(path) {
 }
 
 async function rawFetchJson(url, options = {}) {
+  if (isLocalOfflineUser()) {
+    throw new TypeError("Using Delta offline on this device.");
+  }
   if (isStandaloneMobileApp() && !getServerBaseUrl()) {
     throw new TypeError("No PC server URL configured (standalone offline mode).");
   }
@@ -255,6 +261,16 @@ export function formatDuration(minutes) {
 // --- Auth ---
 
 export async function fetchAuthStatus() {
+  if (isLocalOfflineUser()) {
+    markOffline();
+    return {
+      has_users: false,
+      has_legacy_data: false,
+      authenticated: true,
+      user: getStoredUser(),
+      offline: true,
+    };
+  }
   try {
     const status = await rawFetchJson("/api/auth/status");
     markOnline();
@@ -303,13 +319,32 @@ export async function loginAccount({ username, password }) {
 }
 
 export async function logoutAccount() {
-  try {
-    await rawFetchJson("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
-  } catch {
-    // Clear local session regardless of connectivity.
+  if (!isLocalOfflineUser()) {
+    try {
+      await rawFetchJson("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
+    } catch {
+      // Clear local session regardless of connectivity.
+    }
   }
   saveSession(null, null);
   emitStatus();
+}
+
+export function isLocalOfflineUser() {
+  const user = getStoredUser();
+  return Boolean(user && user.offline_only === true);
+}
+
+export function enterOfflineMode() {
+  const localUser = {
+    id: "local_device",
+    username: "offline",
+    display_name: "This Device",
+    offline_only: true,
+  };
+  saveSession(localUser, null);
+  markOffline();
+  return localUser;
 }
 
 // --- Sync & Cache ---
@@ -332,6 +367,10 @@ function queueOperation(op) {
 
 export async function syncNow() {
   if (syncInFlight) return syncInFlight;
+  if (isLocalOfflineUser()) {
+    markOffline();
+    return { synced: false, appliedCount: 0, offline: true };
+  }
   if (!getStoredUser() && !getAuthToken()) {
     return { synced: false, appliedCount: 0, offline: false };
   }
@@ -749,8 +788,159 @@ export async function loadGoalResources(goalId, sectionId = null) {
     notes: node.notes || "",
     sources: [...(node.sources || [])],
     attachments: [...(node.attachments || [])],
+    mind_map: node.mind_map || {
+      nodes: [{ id: "n1", parent_id: null, title: sectionId ? node.title : goal.title, note: "", done: false, color: "accent", x: 0, y: 0 }],
+    },
     sections: [...(bucket.sections || [])],
   };
+}
+
+export async function saveGoalMindMap(goalId, mindMap, sectionId = null) {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson(
+        `/api/goals/${encodeURIComponent(goalId)}/mindmap${sectionQuery(sectionId)}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ mind_map: mindMap, section_id: sectionId }),
+        }
+      );
+      await refreshCacheQuietly();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  if (!data.goal_notes[goalId]) {
+    data.goal_notes[goalId] = { notes: "", sources: [], attachments: [], sections: [] };
+  }
+  const findSec = (list, targetId) => {
+    for (const s of list || []) {
+      if (s.id === targetId) return s;
+      const found = findSec(s.children, targetId);
+      if (found) return found;
+    }
+    return null;
+  };
+  const target = sectionId ? findSec(data.goal_notes[goalId].sections, sectionId) : data.goal_notes[goalId];
+  if (target) target.mind_map = mindMap;
+  saveSnapshot(data);
+  queueOperation({
+    type: "update_goal_mind_map",
+    payload: { goal_id: goalId, section_id: sectionId, mind_map: mindMap },
+  });
+  return { mind_map: mindMap, offline: true };
+}
+
+// --- Bucket List ---
+
+export async function loadBucketList(status = "all") {
+  if (loadOutbox().length === 0) {
+    try {
+      const query = status && status !== "all" ? `?status=${encodeURIComponent(status)}` : "";
+      const payload = await rawFetchJson(`/api/bucket-list${query}`);
+      markOnline();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const items = data.bucket_list
+    .filter((item) => {
+      if (status === "todo") return !item.done;
+      if (status === "done") return Boolean(item.done);
+      return true;
+    })
+    .map((item) => {
+      const subs = (item.mind_map?.nodes || []).filter((n) => n.parent_id !== null);
+      return {
+        ...item,
+        sub_done_count: subs.filter((n) => n.done).length,
+        sub_total_count: subs.length,
+      };
+    });
+  return { items };
+}
+
+export async function createBucketItem(body) {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson("/api/bucket-list", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      await refreshCacheQuietly();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const title = String(body.title || "").trim();
+  const item = {
+    id: generateTempId("b"),
+    title,
+    category: String(body.category || "").trim(),
+    done: false,
+    note: String(body.note || "").trim(),
+    created_at: localTodayIso(),
+    mind_map: body.mind_map || {
+      nodes: [{ id: "n1", parent_id: null, title, note: "", done: false, color: "accent", x: 0, y: 0 }],
+    },
+    sub_done_count: 0,
+    sub_total_count: 0,
+  };
+  data.bucket_list.push(item);
+  saveSnapshot(data);
+  queueOperation({ type: "add_bucket_item", payload: { ...item } });
+  return { item, offline: true };
+}
+
+export async function patchBucketItem(itemId, updates) {
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson(`/api/bucket-list/${encodeURIComponent(itemId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(updates),
+      });
+      await refreshCacheQuietly();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const item = data.bucket_list.find((i) => i.id === itemId);
+  if (item) Object.assign(item, updates);
+  saveSnapshot(data);
+  queueOperation({ type: "update_bucket_item", payload: { item_id: itemId, updates } });
+  return { item, offline: true };
+}
+
+export async function removeBucketItem(itemId) {
+  if (loadOutbox().length === 0) {
+    try {
+      await rawFetchJson(`/api/bucket-list/${encodeURIComponent(itemId)}`, {
+        method: "DELETE",
+      });
+      await refreshCacheQuietly();
+      return { ok: true };
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  data.bucket_list = data.bucket_list.filter((i) => i.id !== itemId);
+  saveSnapshot(data);
+  queueOperation({ type: "delete_bucket_item", payload: { item_id: itemId } });
+  return { ok: true, offline: true };
 }
 
 export async function saveGoalNotes(goalId, notes, sectionId = null) {
@@ -790,33 +980,112 @@ export async function saveGoalNotes(goalId, notes, sectionId = null) {
 }
 
 export async function createGoalSection(goalId, { title, parentSectionId = null }) {
-  const payload = await rawFetchJson(`/api/goals/${encodeURIComponent(goalId)}/sections`, {
-    method: "POST",
-    body: JSON.stringify({ title, parent_section_id: parentSectionId }),
-  });
-  await refreshCacheQuietly();
-  return payload;
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson(`/api/goals/${encodeURIComponent(goalId)}/sections`, {
+        method: "POST",
+        body: JSON.stringify({ title, parent_section_id: parentSectionId }),
+      });
+      await refreshCacheQuietly();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const cleanTitle = String(title || "").trim();
+  if (!cleanTitle) throw new Error("Sub-section title is required.");
+  const data = loadSnapshot();
+  if (!data.goal_notes[goalId]) {
+    data.goal_notes[goalId] = { notes: "", sources: [], attachments: [], sections: [] };
+  }
+  const section = {
+    id: generateTempId("sec"),
+    title: cleanTitle,
+    notes: "",
+    sources: [],
+    attachments: [],
+    children: [],
+  };
+  const findSec = (list, targetId) => {
+    for (const s of list || []) {
+      if (s.id === targetId) return s;
+      const found = findSec(s.children, targetId);
+      if (found) return found;
+    }
+    return null;
+  };
+  if (parentSectionId) {
+    const parent = findSec(data.goal_notes[goalId].sections, parentSectionId);
+    if (parent) {
+      if (!Array.isArray(parent.children)) parent.children = [];
+      parent.children.push(section);
+    }
+  } else {
+    data.goal_notes[goalId].sections.push(section);
+  }
+  saveSnapshot(data);
+  return { section, offline: true };
 }
 
 export async function renameGoalSection(goalId, sectionId, title) {
-  const payload = await rawFetchJson(
-    `/api/goals/${encodeURIComponent(goalId)}/sections/${encodeURIComponent(sectionId)}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ title }),
+  if (loadOutbox().length === 0) {
+    try {
+      const payload = await rawFetchJson(
+        `/api/goals/${encodeURIComponent(goalId)}/sections/${encodeURIComponent(sectionId)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ title }),
+        }
+      );
+      await refreshCacheQuietly();
+      return payload;
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
     }
-  );
-  await refreshCacheQuietly();
-  return payload;
+  }
+  const data = loadSnapshot();
+  const findSec = (list, targetId) => {
+    for (const s of list || []) {
+      if (s.id === targetId) return s;
+      const found = findSec(s.children, targetId);
+      if (found) return found;
+    }
+    return null;
+  };
+  const node = data.goal_notes[goalId] ? findSec(data.goal_notes[goalId].sections, sectionId) : null;
+  if (node) {
+    node.title = String(title || "").trim() || node.title;
+    saveSnapshot(data);
+  }
+  return { section: node, offline: true };
 }
 
 export async function removeGoalSection(goalId, sectionId) {
-  await rawFetchJson(
-    `/api/goals/${encodeURIComponent(goalId)}/sections/${encodeURIComponent(sectionId)}`,
-    { method: "DELETE" }
-  );
-  await refreshCacheQuietly();
-  return { ok: true };
+  if (loadOutbox().length === 0) {
+    try {
+      await rawFetchJson(
+        `/api/goals/${encodeURIComponent(goalId)}/sections/${encodeURIComponent(sectionId)}`,
+        { method: "DELETE" }
+      );
+      await refreshCacheQuietly();
+      return { ok: true };
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      markOffline();
+    }
+  }
+  const data = loadSnapshot();
+  const prune = (list) =>
+    (Array.isArray(list) ? list : [])
+      .filter((s) => s.id !== sectionId)
+      .map((s) => ({ ...s, children: prune(s.children) }));
+  if (data.goal_notes[goalId]) {
+    data.goal_notes[goalId].sections = prune(data.goal_notes[goalId].sections);
+    saveSnapshot(data);
+  }
+  return { ok: true, offline: true };
 }
 
 export async function createGoalSource(goalId, body, sectionId = null) {
@@ -1187,20 +1456,160 @@ export async function removeTimeLog(timeLogId) {
   return { ok: true, offline: true };
 }
 
-// --- V2: Reports ---
+// --- V2: Reports (online + local offline fallback) ---
+
+function isoFromDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function buildLocalPeriodReport(data, period, startDate, endDate, label, prevRef, nextRef) {
+  const goalsById = new Map(data.goals.map((g) => [g.id, g]));
+  const logsByDate = new Map(data.daily_logs.map((l) => [l.date, l]));
+  const timeByDate = new Map();
+  const timeByGoal = new Map();
+  const startIso = isoFromDate(startDate);
+  const endIso = isoFromDate(endDate);
+
+  for (const t of data.time_logs) {
+    if (!t.date || t.date < startIso || t.date > endIso) continue;
+    const mins = Number(t.duration_minutes) || 0;
+    timeByDate.set(t.date, (timeByDate.get(t.date) || 0) + mins);
+    timeByGoal.set(t.goal_id, (timeByGoal.get(t.goal_id) || 0) + mins);
+  }
+
+  const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const daily = [];
+  const goalStats = new Map();
+  let totalPresent = 0;
+  let totalMissed = 0;
+  let totalMinutes = 0;
+  let activeDays = 0;
+
+  const cur = new Date(startDate);
+  while (cur <= endDate) {
+    const iso = isoFromDate(cur);
+    const log = logsByDate.get(iso);
+    const att = (log && log.attendance) || {};
+    let p = 0;
+    let m = 0;
+    for (const [gid, st] of Object.entries(att)) {
+      const bucket = goalStats.get(gid) || { present: 0, missed: 0 };
+      if (st === "present") { p += 1; bucket.present += 1; }
+      else if (st === "missed") { m += 1; bucket.missed += 1; }
+      goalStats.set(gid, bucket);
+    }
+    const mins = timeByDate.get(iso) || 0;
+    if (log || mins > 0) activeDays += 1;
+    totalPresent += p;
+    totalMissed += m;
+    totalMinutes += mins;
+
+    const total = p + m;
+    daily.push({
+      date: iso,
+      label: period === "weekly" ? `${weekdayNames[cur.getDay()]} ${String(cur.getDate()).padStart(2, "0")}` : String(cur.getDate()),
+      present: p,
+      missed: m,
+      total,
+      attendance_rate: total > 0 ? Math.round((p / total) * 100) : 0,
+      minutes: mins,
+      duration_label: formatDuration(mins),
+    });
+    cur.setDate(cur.getDate() + 1);
+  }
+
+  const allGids = new Set([...goalStats.keys(), ...timeByGoal.keys()]);
+  const byGoal = [...allGids].map((gid) => {
+    const st = goalStats.get(gid) || { present: 0, missed: 0 };
+    const total = st.present + st.missed;
+    const mins = timeByGoal.get(gid) || 0;
+    const g = goalsById.get(gid);
+    return {
+      goal_id: gid,
+      goal_title: g ? g.title : gid,
+      present: st.present,
+      missed: st.missed,
+      total,
+      attendance_rate: total > 0 ? Math.round((st.present / total) * 100) : 0,
+      minutes: mins,
+      duration_label: formatDuration(mins),
+    };
+  }).sort((a, b) => b.attendance_rate - a.attendance_rate || b.minutes - a.minutes);
+
+  const totalChecks = totalPresent + totalMissed;
+  return {
+    period,
+    label,
+    start_date: startIso,
+    end_date: endIso,
+    prev_ref: prevRef,
+    next_ref: nextRef,
+    summary: {
+      present: totalPresent,
+      missed: totalMissed,
+      total_checks: totalChecks,
+      attendance_rate: totalChecks > 0 ? Math.round((totalPresent / totalChecks) * 100) : 0,
+      total_minutes: totalMinutes,
+      total_duration_label: formatDuration(totalMinutes),
+      active_days: activeDays,
+      total_days: daily.length,
+    },
+    daily,
+    by_goal: byGoal,
+  };
+}
 
 export async function loadWeeklyReport(refDate = "") {
-  const query = refDate ? `?date=${encodeURIComponent(refDate)}` : "";
-  const payload = await rawFetchJson(`/api/reports/weekly${query}`);
-  markOnline();
-  return payload;
+  try {
+    const query = refDate ? `?date=${encodeURIComponent(refDate)}` : "";
+    const payload = await rawFetchJson(`/api/reports/weekly${query}`);
+    markOnline();
+    return payload;
+  } catch (err) {
+    if (!isNetworkFailure(err)) throw err;
+    markOffline();
+  }
+  const ref = new Date(`${refDate || localTodayIso()}T00:00:00`);
+  const start = new Date(ref);
+  start.setDate(ref.getDate() - ((ref.getDay() + 6) % 7));
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  const prev = new Date(start);
+  prev.setDate(start.getDate() - 7);
+  const next = new Date(start);
+  next.setDate(start.getDate() + 7);
+  const label = `${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${end.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+  return buildLocalPeriodReport(loadSnapshot(), "weekly", start, end, label, isoFromDate(prev), isoFromDate(next));
 }
 
 export async function loadMonthlyReport(month = "") {
-  const query = month ? `?month=${encodeURIComponent(month)}` : "";
-  const payload = await rawFetchJson(`/api/reports/monthly${query}`);
-  markOnline();
-  return payload;
+  try {
+    const query = month ? `?month=${encodeURIComponent(month)}` : "";
+    const payload = await rawFetchJson(`/api/reports/monthly${query}`);
+    markOnline();
+    return payload;
+  } catch (err) {
+    if (!isNetworkFailure(err)) throw err;
+    markOffline();
+  }
+  const target = month || localTodayIso().slice(0, 7);
+  const [y, m] = target.split("-").map(Number);
+  const start = new Date(y, m - 1, 1);
+  const end = new Date(y, m, 0);
+  const prevY = m === 1 ? y - 1 : y;
+  const prevM = m === 1 ? 12 : m - 1;
+  const nextY = m === 12 ? y + 1 : y;
+  const nextM = m === 12 ? 1 : m + 1;
+  const label = start.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  return buildLocalPeriodReport(
+    loadSnapshot(),
+    "monthly",
+    start,
+    end,
+    label,
+    `${prevY}-${String(prevM).padStart(2, "0")}`,
+    `${nextY}-${String(nextM).padStart(2, "0")}`
+  );
 }
 
 export function exportSnapshotJson() {

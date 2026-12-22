@@ -24,6 +24,7 @@ def default_data() -> dict[str, Any]:
         "goal_notes": {},
         "schedules": [],
         "time_logs": [],
+        "bucket_list": [],
     }
 
 
@@ -32,13 +33,15 @@ def _resolve_path(path: str | Path | None) -> Path:
 
 
 def ensure_schema(data: dict[str, Any]) -> dict[str, Any]:
-    """Ensure optional V2 top-level sections exist without altering V1 records."""
+    """Ensure optional V2/V3 top-level sections exist without altering V1 records."""
     if not isinstance(data.get("goal_notes"), dict):
         data["goal_notes"] = {}
     if not isinstance(data.get("schedules"), list):
         data["schedules"] = []
     if not isinstance(data.get("time_logs"), list):
         data["time_logs"] = []
+    if not isinstance(data.get("bucket_list"), list):
+        data["bucket_list"] = []
     return data
 
 

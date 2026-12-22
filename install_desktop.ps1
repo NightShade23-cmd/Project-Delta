@@ -30,6 +30,11 @@ $desktopShortcut.Description = "Delta — Daily Progress Tracker"
 $desktopShortcut.IconLocation = "$targetExe,0"
 $desktopShortcut.Save()
 
+# Refresh Windows shell icon cache so Desktop/Taskbar show the latest logo immediately
+try {
+    Start-Process -FilePath "ie4uinit.exe" -ArgumentList "-show" -NoNewWindow -ErrorAction SilentlyContinue
+} catch {}
+
 Write-Host "Installed Delta to: $targetExe" -ForegroundColor Green
 Write-Host "Shortcuts created in Start Menu and Desktop."
 Write-Host "Your data file will be stored at: $(Join-Path $installDir 'delta_data.json')"

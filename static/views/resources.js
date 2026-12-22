@@ -12,10 +12,12 @@ import {
   fetchGoalResources,
   fetchGoals,
   renameGoalSection,
+  saveGoalMindMap,
   saveGoalNotes,
   uploadGoalAttachment,
 } from "../api.js";
 import { capitalize, el } from "../dom.js";
+import { createMindMapEditor } from "../mindmap.js";
 
 const SOURCE_TYPES = ["article", "video", "book", "course", "other"];
 
@@ -91,6 +93,7 @@ export async function renderResourcesView(
   let selectedGoalId = params.goalId && goals.some((g) => g.id === params.goalId) ? params.goalId : goals[0].id;
   let selectedSectionId = params.sectionId || null;
   let resourcesExpanded = false;
+  let mindMapExpanded = false;
   let sourcesExpanded = true;
   let filesExpanded = true;
 
@@ -638,7 +641,82 @@ export async function renderResourcesView(
       mergedPanel,
     ]);
 
-    root.replaceChildren(headCard, notesCard, mergedResourcesCard);
+    const mapNodeCount = Math.max(0, (data.mind_map?.nodes?.length || 1) - 1);
+    const mapSummaryLabel =
+      mapNodeCount > 0 ? `Mind-Map Planner (${mapNodeCount})` : "Mind-Map Planner";
+    const mapChevron = el("span", {
+      className: `collapse-chevron${mindMapExpanded ? " is-open" : ""}`,
+      "aria-hidden": "true",
+      textContent: "▾",
+    });
+
+    const mindMapEditor = createMindMapEditor({
+      initialMap: data.mind_map,
+      rootTitle: pageTitle,
+      showDoneToggle: true,
+      height: 430,
+      templates: [
+        {
+          label: "+ Day Plan",
+          apply: (add) => {
+            const day = add(null, "Tomorrow's Plan", { color: "emerald" });
+            add(day.id, "Morning Focus", { color: "emerald" });
+            add(day.id, "Afternoon Session", { color: "gold" });
+            add(day.id, "Evening Review", { color: "violet" });
+          },
+        },
+        {
+          label: "+ Journey Roadmap",
+          apply: (add) => {
+            const r = add(null, "Learning Journey", { color: "accent" });
+            add(r.id, "1. Foundations", { color: "emerald" });
+            add(r.id, "2. Guided Practice", { color: "gold" });
+            add(r.id, "3. Build / Apply", { color: "crimson" });
+            add(r.id, "4. Mastery & Review", { color: "violet" });
+          },
+        },
+      ],
+      onSave: async (updatedMap) => {
+        await saveGoalMindMap(selectedGoalId, updatedMap, selectedSectionId);
+      },
+    });
+
+    const mapBody = el("div", { className: "collapse-inner collapsible-body" }, [
+      el("div", { style: "padding-top: 12px;" }, [mindMapEditor.element]),
+    ]);
+    const mapPanel = el(
+      "div",
+      {
+        className: `collapse-panel${mindMapExpanded ? " is-open" : ""}`,
+        "aria-hidden": String(!mindMapExpanded),
+      },
+      [mapBody]
+    );
+    const mapToggleHeader = el(
+      "button",
+      {
+        type: "button",
+        className: "collapsible-summary",
+        "aria-expanded": String(mindMapExpanded),
+        onClick: () => {
+          mindMapExpanded = !mindMapExpanded;
+          mapPanel.classList.toggle("is-open", mindMapExpanded);
+          mapPanel.setAttribute("aria-hidden", String(!mindMapExpanded));
+          mapChevron.classList.toggle("is-open", mindMapExpanded);
+          mapToggleHeader.setAttribute("aria-expanded", String(mindMapExpanded));
+          if (mindMapExpanded) {
+            requestAnimationFrame(() => mindMapEditor.fit());
+          }
+        },
+      },
+      [el("span", { className: "section-title", textContent: mapSummaryLabel }), mapChevron]
+    );
+    const mindMapCard = el("section", { className: "card collapsible-card" }, [
+      mapToggleHeader,
+      mapPanel,
+    ]);
+
+    root.replaceChildren(headCard, notesCard, mindMapCard, mergedResourcesCard);
   };
 
   await loadSelected();

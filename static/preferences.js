@@ -5,10 +5,10 @@
 export const THEMES = [
   { id: "classic", label: "Classic", swatchLight: "#1f3a52", swatchDark: "#7da8d6", description: "Timeless slate & paper" },
   { id: "rock-emerald", label: "Rock Emerald", swatchLight: "#09694b", swatchDark: "#31c48d", description: "Deep mineral stone & emerald" },
-  { id: "solid-gold", label: "Solid Gold", swatchLight: "#9a6700", swatchDark: "#e5b546", description: "Warm ivory & burnished gold" },
-  { id: "liquid-silver", label: "Liquid Silver", swatchLight: "#374354", swatchDark: "#d4dce8", description: "Brushed platinum & cool chrome" },
-  { id: "matte-onyx", label: "Matte Onyx", swatchLight: "#111111", swatchDark: "#f2f2f4", description: "Pure obsidian & chalk ink" },
-  { id: "opal", label: "Opal", swatchLight: "#315e87", swatchDark: "#8ac2ea", description: "Soft pearl & muted iris-teal" },
+  { id: "solid-gold", label: "Solid Gold", swatchLight: "#d4a82a", swatchDark: "#e2b63b", description: "Onyx contrast & burnished gold" },
+  { id: "liquid-silver", label: "Liquid Silver", swatchLight: "#6e7f96", swatchDark: "#8fa3bf", description: "Brushed platinum & steel" },
+  { id: "matte-onyx", label: "Matte Onyx", swatchLight: "#52525b", swatchDark: "#6b6b76", description: "Obsidian frame & matte graphite" },
+  { id: "opal", label: "Opal", swatchLight: "#2e8eb0", swatchDark: "#3b9ec2", description: "Crisp pearl & teal-opal prism" },
 ];
 
 export const FONT_STYLES = [
@@ -34,6 +34,7 @@ export const CARD_STYLES = [
 export const ALL_SECTIONS = [
   { id: "today", label: "Today" },
   { id: "goals", label: "Goals" },
+  { id: "bucket", label: "Bucket List" },
   { id: "resources", label: "Notes" },
   { id: "time", label: "Time" },
   { id: "schedule", label: "Schedule" },

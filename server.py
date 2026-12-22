@@ -17,6 +17,12 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
 from auth import AuthStore
+from bucket_list import (
+    add_bucket_item,
+    delete_bucket_item,
+    list_bucket_items,
+    update_bucket_item,
+)
 from data_store import DEFAULT_DATA_FILE, load_data, save_data
 from goals import (
     add_goal,
@@ -41,6 +47,7 @@ from resources import (
     is_safe_inline_extension,
     rename_goal_section,
     save_goal_attachment,
+    update_goal_mind_map,
     update_goal_notes,
 )
 from schedules import (
@@ -62,6 +69,8 @@ _GOAL_DEADLINE_RE = re.compile(r"^/api/goals/([^/]+)/deadline$")
 _GOAL_RESET_RE = re.compile(r"^/api/goals/([^/]+)/reset-start$")
 _GOAL_RESOURCES_RE = re.compile(r"^/api/goals/([^/]+)/resources$")
 _GOAL_NOTES_RE = re.compile(r"^/api/goals/([^/]+)/notes$")
+_GOAL_MINDMAP_RE = re.compile(r"^/api/goals/([^/]+)/mindmap$")
+_BUCKET_ITEM_RE = re.compile(r"^/api/bucket-list/([^/]+)$")
 _GOAL_SECTIONS_RE = re.compile(r"^/api/goals/([^/]+)/sections$")
 _GOAL_SECTION_ITEM_RE = re.compile(r"^/api/goals/([^/]+)/sections/([^/]+)$")
 _GOAL_SOURCES_RE = re.compile(r"^/api/goals/([^/]+)/sources$")
@@ -384,6 +393,12 @@ class DeltaRequestHandler(BaseHTTPRequestHandler):
                     )
                     return
 
+                if path == "/api/bucket-list":
+                    self._send_json(
+                        {"items": list_bucket_items(data, status=params.get("status", [None])[0])}
+                    )
+                    return
+
                 if path == "/api/schedules":
                     self._send_json(
                         {
@@ -607,6 +622,19 @@ class DeltaRequestHandler(BaseHTTPRequestHandler):
                     self._send_json({"source": source}, status=HTTPStatus.CREATED)
                     return
 
+                if path == "/api/bucket-list":
+                    item = add_bucket_item(
+                        data,
+                        title=body.get("title", ""),
+                        category=body.get("category", ""),
+                        note=body.get("note", ""),
+                        mind_map=body.get("mind_map"),
+                        today=today,
+                    )
+                    save_data(data, user_data_path)
+                    self._send_json({"item": item}, status=HTTPStatus.CREATED)
+                    return
+
                 if path == "/api/schedules":
                     item = add_schedule(
                         data,
@@ -665,6 +693,20 @@ class DeltaRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(result)
                     return
 
+                mindmap_match = _GOAL_MINDMAP_RE.match(path)
+                if mindmap_match:
+                    goal_id = unquote(mindmap_match.group(1))
+                    section_id = parse_qs(parsed.query).get("section_id", [None])[0] or body.get("section_id")
+                    result = update_goal_mind_map(
+                        data,
+                        goal_id,
+                        body.get("mind_map", {}),
+                        section_id=section_id,
+                    )
+                    save_data(data, user_data_path)
+                    self._send_json(result)
+                    return
+
             self._send_error_json("API endpoint not found.", HTTPStatus.NOT_FOUND)
         except Exception as exc:
             self._handle_exception(exc)
@@ -709,6 +751,14 @@ class DeltaRequestHandler(BaseHTTPRequestHandler):
                     section = rename_goal_section(data, goal_id, section_id, title=body.get("title", ""))
                     save_data(data, user_data_path)
                     self._send_json({"section": section})
+                    return
+
+                bucket_match = _BUCKET_ITEM_RE.match(path)
+                if bucket_match:
+                    item_id = unquote(bucket_match.group(1))
+                    item = update_bucket_item(data, item_id, body)
+                    save_data(data, user_data_path)
+                    self._send_json({"item": item})
                     return
 
                 schedule_match = _SCHEDULE_ITEM_RE.match(path)
@@ -769,6 +819,14 @@ class DeltaRequestHandler(BaseHTTPRequestHandler):
                     section_id = unquote(section_item_match.group(2))
                     files_dir = self.server.auth_store.get_user_files_dir(user["id"])
                     delete_goal_section(data, goal_id, section_id, files_dir=files_dir)
+                    save_data(data, user_data_path)
+                    self._send_json({"ok": True})
+                    return
+
+                bucket_match = _BUCKET_ITEM_RE.match(path)
+                if bucket_match:
+                    item_id = unquote(bucket_match.group(1))
+                    delete_bucket_item(data, item_id)
                     save_data(data, user_data_path)
                     self._send_json({"ok": True})
                     return

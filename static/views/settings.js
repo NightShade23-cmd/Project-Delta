@@ -168,19 +168,39 @@ export function renderSettingsView(root, { showBanner }) {
       ]),
     ]);
 
-    // Minimalism Toggles
-    const makeToggle = (label, hint, checked, onChange) => {
-      const box = el("input", { type: "checkbox" });
-      box.checked = checked;
-      box.addEventListener("change", () => onChange(box.checked));
-      return el("label", { className: "pref-row" }, [
+    // Minimalism Toggles (ON/OFF pill switches)
+    const makeSwitch = (checked, onToggle, labelText) => {
+      let state = Boolean(checked);
+      const btn = el(
+        "button",
+        {
+          type: "button",
+          role: "switch",
+          "aria-checked": String(state),
+          "aria-label": labelText,
+          className: `switch-btn${state ? " is-on" : ""}`,
+          onClick: () => {
+            const next = !state;
+            const accepted = onToggle(next);
+            if (accepted === false) return;
+            state = next;
+            btn.classList.toggle("is-on", state);
+            btn.setAttribute("aria-checked", String(state));
+          },
+        },
+        [el("span", { className: "switch-thumb", "aria-hidden": "true" })]
+      );
+      return btn;
+    };
+
+    const makeToggle = (label, hint, checked, onChange) =>
+      el("div", { className: "pref-row" }, [
         el("span", { className: "pref-row-text" }, [
           el("span", { className: "field-label", textContent: label }),
           el("span", { className: "section-meta hint-text", textContent: hint }),
         ]),
-        box,
+        makeSwitch(checked, onChange, label),
       ]);
-    };
 
     const minimalCard = el("section", { className: "card" }, [
       el("h3", { className: "section-title", style: "margin-bottom: 10px;", textContent: "Minimalism & Interface" }),
@@ -206,29 +226,34 @@ export function renderSettingsView(root, { showBanner }) {
       ]),
     ]);
 
-    // Visible Sections Checkboxes
+    // Visible Sections Switches
     const sectionList = el("div", { className: "pref-grid" });
     for (const sec of ALL_SECTIONS) {
       const isVisible = !prefs.hiddenSections.includes(sec.id);
-      const box = el("input", { type: "checkbox" });
-      box.checked = isVisible;
-      box.addEventListener("change", () => {
-        const current = loadPreferences();
-        const hidden = new Set(current.hiddenSections);
-        if (box.checked) {
-          hidden.delete(sec.id);
-        } else {
-          if (hidden.size + 1 >= ALL_SECTIONS.length) {
-            box.checked = true;
-            showBanner("At least one section must stay visible.", "info");
-            return;
+      const sw = makeSwitch(
+        isVisible,
+        (nextVisible) => {
+          const current = loadPreferences();
+          const hidden = new Set(current.hiddenSections);
+          if (nextVisible) {
+            hidden.delete(sec.id);
+          } else {
+            if (hidden.size + 1 >= ALL_SECTIONS.length) {
+              showBanner("At least one section must stay visible.", "info");
+              return false;
+            }
+            hidden.add(sec.id);
           }
-          hidden.add(sec.id);
-        }
-        updatePreferences({ hiddenSections: [...hidden] });
-      });
+          updatePreferences({ hiddenSections: [...hidden] });
+          return true;
+        },
+        `Show ${sec.label}`
+      );
       sectionList.appendChild(
-        el("label", { className: "pref-check" }, [box, el("span", { textContent: sec.label })])
+        el("div", { className: "pref-check pref-check-switch" }, [
+          el("span", { textContent: sec.label }),
+          sw,
+        ])
       );
     }
 
