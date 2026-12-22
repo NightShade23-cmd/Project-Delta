@@ -441,7 +441,7 @@ export async function renderResourcesView(
     }
 
     // Sources & Links (merged with Files & Attachments in one collapsible panel)
-    const srcTitle = el("input", { type: "text", id: "source-title", placeholder: "e.g., Official Docs", required: true });
+    const srcTitle = el("input", { type: "text", id: "source-title", placeholder: "Source title", required: true });
     const srcUrl = el("input", { type: "text", id: "source-url", placeholder: "https://... (optional)" });
     const srcType = el("select", { id: "source-type" });
     for (const t of SOURCE_TYPES) {

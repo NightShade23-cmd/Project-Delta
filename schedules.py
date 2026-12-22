@@ -45,7 +45,7 @@ def _generate_schedule_id(schedules: list[dict[str, Any]]) -> str:
 
 def validate_time_hhmm(value: str) -> str:
     if not isinstance(value, str) or not _TIME_RE.match(value.strip()):
-        raise ValueError("time must use 24-hour HH:MM format (e.g., 08:30 or 19:00).")
+        raise ValueError("time must use 24-hour HH:MM format.")
     return value.strip()
 
 

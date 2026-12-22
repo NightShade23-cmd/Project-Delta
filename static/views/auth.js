@@ -20,14 +20,14 @@ export function renderAuthView(root, { hasUsers, hasLegacyData, isOffline, onAut
     const usernameInput = el("input", {
       type: "text",
       id: "auth-username",
-      placeholder: "e.g., samar",
+      placeholder: "Choose a username",
       autocomplete: "username",
       required: true,
     });
     const displayNameInput = el("input", {
       type: "text",
       id: "auth-display-name",
-      placeholder: "e.g., Samar (optional)",
+      placeholder: "Your name (optional)",
       autocomplete: "name",
     });
     const passwordInput = el("input", {

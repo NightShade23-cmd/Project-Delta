@@ -95,13 +95,13 @@ export async function renderBucketListView(root, { showBanner }) {
     const titleInput = el("input", {
       type: "text",
       id: "bucket-title",
-      placeholder: "e.g., Visit Japan, Run a Half Marathon, Build a Synth",
+      placeholder: "What do you want to accomplish?",
       required: true,
     });
     const categoryInput = el("input", {
       type: "text",
       id: "bucket-category",
-      placeholder: "Category (optional, e.g., Travel)",
+      placeholder: "Category (optional)",
     });
     const noteInput = el("input", {
       type: "text",

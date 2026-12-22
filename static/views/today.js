@@ -61,10 +61,10 @@ export async function renderTodayView(root, { showBanner, navigateTo }) {
           "button",
           {
             type: "button",
-            className: "btn btn-sm",
+            className: "btn btn-primary",
             onClick: () => navigateTo("goals"),
           },
-          "Go to Goals & Deadlines"
+          "+ Add Your First Goal"
         ),
       ])
     );

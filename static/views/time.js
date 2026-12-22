@@ -178,7 +178,7 @@ export async function renderTimeView(root, { showBanner, navigateTo }) {
     id: "time-manual-minutes",
     min: "1",
     max: "1440",
-    placeholder: "e.g., 45",
+    placeholder: "Minutes",
     required: true,
   });
   const manualNote = el("input", {

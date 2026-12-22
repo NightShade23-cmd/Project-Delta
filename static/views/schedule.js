@@ -61,7 +61,7 @@ export async function renderScheduleView(root, { showBanner }) {
     const titleInput = el("input", {
       type: "text",
       id: "sch-title",
-      placeholder: "e.g., Evening Python Session",
+      placeholder: "Reminder title",
       required: true,
     });
     const timeInput = el("input", {

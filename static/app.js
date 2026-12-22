@@ -6,6 +6,7 @@
 import {
   createGoalSection,
   fetchAuthStatus,
+  fetchGoals,
   fetchNotesTree,
   getServerBaseUrl,
   isStandaloneMobileApp,
@@ -507,7 +508,20 @@ async function enterApp(user, { preserveBanner = false } = {}) {
   startReminderEngine((message) => showBanner(message, "info"));
   const prefs = loadPreferences();
   const visible = ALL_SECTIONS.find((s) => !prefs.hiddenSections.includes(s.id));
-  const initialView = visible ? visible.id : "settings";
+  let initialView = visible ? visible.id : "settings";
+
+  // New users with no goals yet land directly on Goals instead of an empty Today screen.
+  if (!prefs.hiddenSections.includes("goals")) {
+    try {
+      const { goals } = await fetchGoals("all");
+      if (Array.isArray(goals) && goals.length === 0) {
+        initialView = "goals";
+      }
+    } catch {
+      // Keep default visible view if goals check fails.
+    }
+  }
+
   await refreshNotesTree();
   await navigateTo(initialView, { preserveBanner });
 }

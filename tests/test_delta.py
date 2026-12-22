@@ -153,9 +153,9 @@ class TestAuthStore(unittest.TestCase):
             self.assertTrue(store.has_legacy_data())
 
             u1, t1, migrated1 = store.register(
-                username="samar",
+                username="alice",
                 password="password123",
-                display_name="Samar",
+                display_name="Alice",
             )
             self.assertTrue(migrated1)
             self.assertTrue(legacy_file.exists())
@@ -163,7 +163,7 @@ class TestAuthStore(unittest.TestCase):
             self.assertEqual(u1_data["goals"][0]["title"], "Legacy Goal")
 
             with self.assertRaises(ValueError):
-                store.register(username="Samar", password="password456")
+                store.register(username="Alice", password="password456")
 
             u2, t2, migrated2 = store.register(username="alex", password="password456")
             self.assertFalse(migrated2)
@@ -171,10 +171,10 @@ class TestAuthStore(unittest.TestCase):
             self.assertEqual(u2_data["goals"], [])
 
             with self.assertRaises(ValueError):
-                store.login(username="samar", password="wrong")
-            logged_in, t3 = store.login(username="samar", password="password123")
+                store.login(username="alice", password="wrong")
+            logged_in, t3 = store.login(username="alice", password="password123")
             self.assertEqual(logged_in["id"], u1["id"])
-            self.assertEqual(store.get_user_by_token(t3)["username"], "samar")
+            self.assertEqual(store.get_user_by_token(t3)["username"], "alice")
 
             store.logout(t1)
             self.assertIsNone(store.get_user_by_token(t1))

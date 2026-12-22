@@ -154,12 +154,22 @@ export async function renderGoalsView(root, { showBanner }, initialFilter = "all
 
   // Add Goal Card
   const addCard = el("section", { className: "card" });
+  const welcomeNotice =
+    initialData.goals.length === 0
+      ? el("p", {
+          className: "notice-inline hint-text",
+          textContent:
+            "Welcome to Delta — add your first goal below to start tracking daily check-ins. Tap the Delta logo at the top-left anytime to open all sections.",
+        })
+      : null;
+  if (welcomeNotice) addCard.appendChild(welcomeNotice);
+
   addCard.appendChild(
     el("div", { className: "section-header" }, [
       el("div", {}, [
         el("h2", { className: "section-title", textContent: "Add Goal" }),
         el("span", {
-          className: "section-meta",
+          className: "section-meta hint-text",
           textContent: "Leave deadline empty if the goal has no target date.",
         }),
       ]),
@@ -169,7 +179,7 @@ export async function renderGoalsView(root, { showBanner }, initialFilter = "all
   const titleInput = el("input", {
     type: "text",
     id: "goal-title",
-    placeholder: "e.g., Python Practice",
+    placeholder: "Goal title",
     required: true,
   });
   const startDateInput = el("input", {

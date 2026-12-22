@@ -2,7 +2,7 @@
  * Service Worker for Delta PWA (shell v8).
  */
 
-const CACHE_NAME = "delta-shell-v14";
+const CACHE_NAME = "delta-shell-v16";
 const APP_SHELL = [
   "/",
   "/index.html",
